@@ -197,5 +197,100 @@ class TestProjectManager(unittest.TestCase):
             self.manager.create_project(path, "Invalid")
 
 
+    def test_create_cpp_project_template(self):
+        path = self.root / "CppProject"
+        project = self.manager.create_project(
+            path, "C++ Project", language="cpp"
+        )
+
+        self.assertEqual(project.language, "cpp")
+        self.assertEqual(project.entry_point, "src/main.cpp")
+        self.assertTrue((path / "src" / "main.cpp").is_file())
+        self.assertTrue((path / "include").is_dir())
+        self.assertTrue((path / "CMakeLists.txt").is_file())
+
+        source = (path / "src" / "main.cpp").read_text(encoding="utf-8")
+        self.assertIn("Hello from VDL!", source)
+
+    def test_create_dart_project_template(self):
+        path = self.root / "DartProject"
+        project = self.manager.create_project(
+            path, "Dart Project", language="dart"
+        )
+
+        self.assertEqual(project.language, "dart")
+        self.assertIsNone(project.framework)
+        self.assertEqual(project.entry_point, "bin/main.dart")
+        self.assertTrue((path / "bin" / "main.dart").is_file())
+        self.assertTrue((path / "pubspec.yaml").is_file())
+
+    def test_create_flutter_project_template(self):
+        path = self.root / "FlutterProject"
+        project = self.manager.create_project(
+            path, "Flutter Project",
+            project_type="mobile",
+            language="dart",
+            framework="flutter",
+        )
+
+        self.assertEqual(project.language, "dart")
+        self.assertEqual(project.framework, "flutter")
+        self.assertEqual(project.entry_point, "lib/main.dart")
+
+        source = (path / "lib" / "main.dart").read_text(encoding="utf-8")
+        pubspec = (path / "pubspec.yaml").read_text(encoding="utf-8")
+
+        self.assertIn("MaterialApp", source)
+        self.assertIn("flutter:", pubspec)
+
+    def test_cpp_language_alias(self):
+        project = self.manager.create_project(
+            self.root / "CppAlias", "C++ Alias", language="C++"
+        )
+
+        self.assertEqual(project.language, "cpp")
+        self.assertEqual(project.entry_point, "src/main.cpp")
+
+    def test_flutter_language_alias(self):
+        project = self.manager.create_project(
+            self.root / "FlutterAlias", "Flutter Alias",
+            language="flutter",
+        )
+
+        self.assertEqual(project.language, "dart")
+        self.assertEqual(project.framework, "flutter")
+        self.assertEqual(project.entry_point, "lib/main.dart")
+
+    def test_custom_entry_point_preserves_dart_template(self):
+        path = self.root / "CustomDart"
+        project = self.manager.create_project(
+            path, "Custom Dart",
+            language="dart",
+            entry_point="app/start.dart",
+        )
+
+        self.assertEqual(project.entry_point, "app/start.dart")
+        self.assertTrue((path / "app" / "start.dart").is_file())
+        self.assertTrue((path / "pubspec.yaml").is_file())
+
+        source = (path / "app" / "start.dart").read_text(encoding="utf-8")
+        self.assertIn("void main()", source)
+
+    def test_reject_unsupported_project_language(self):
+        with self.assertRaises(ProjectManagerError):
+            self.manager.create_project(
+                self.root / "Unsupported", "Unsupported",
+                language="unknown-language",
+            )
+
+    def test_reject_unsupported_project_framework(self):
+        with self.assertRaises(ProjectManagerError):
+            self.manager.create_project(
+                self.root / "UnsupportedFramework", "Unsupported Framework",
+                language="python",
+                framework="unknown-framework",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

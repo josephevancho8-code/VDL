@@ -56,17 +56,35 @@ class ProjectManager:
         project_type="application",
         language="python",
         framework=None,
-        entry_point="main.py",
+        entry_point=None,
     ):
         root = Path(directory).expanduser().resolve()
 
         name = self._validate_text(name, "name")
         project_type = self._validate_text(project_type, "type")
         language = self._validate_text(language, "language")
-        entry_path = self._validate_entry_point(entry_point)
 
         if framework is not None:
             framework = self._validate_text(framework, "framework")
+
+        from vdl.studio.templates import (
+            ProjectTemplateError,
+            resolve_template,
+        )
+
+        try:
+            template = resolve_template(language, framework)
+        except ProjectTemplateError as error:
+            raise ProjectManagerError(str(error)) from error
+        language = template.language
+        framework = template.framework
+
+        entry_path = self._validate_entry_point(
+            entry_point if entry_point is not None else template.entry_point
+        )
+        generated_files = template.generate_files(
+            name, entry_path.as_posix()
+        )
 
         if root.exists():
             if not root.is_dir():
@@ -78,10 +96,11 @@ class ProjectManager:
             root.mkdir(parents=True, exist_ok=False)
 
         manifest_path = root / PROJECT_MANIFEST
-        source_path = root / entry_path
 
-        if manifest_path.exists() or source_path.exists():
-            raise ProjectManagerError("A project file already exists at the selected location.")
+        if manifest_path.exists():
+            raise ProjectManagerError(
+                "A project manifest already exists at the selected location."
+            )
 
         project_id = str(uuid.uuid4())
 
@@ -97,22 +116,19 @@ class ProjectManager:
         }
 
         try:
-            source_path.parent.mkdir(parents=True, exist_ok=True)
-            source_path.write_text(
-                '"""Your VDL project starts here."""\n\n'
-                'def main():\n'
-                '    print("Hello from VDL!")\n\n\n'
-                'if __name__ == "__main__":\n'
-                '    main()\n',
-                encoding="utf-8",
-            )
+            for relative_path, contents in generated_files.items():
+                destination = root / self._validate_entry_point(relative_path)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(contents, encoding="utf-8")
 
             manifest_path.write_text(
                 json.dumps(manifest, indent=4) + "\n",
                 encoding="utf-8",
             )
         except OSError as error:
-            raise ProjectManagerError(f"Could not create project: {error}") from error
+            raise ProjectManagerError(
+                f"Could not create project: {error}"
+            ) from error
 
         return self.open_project(root)
 

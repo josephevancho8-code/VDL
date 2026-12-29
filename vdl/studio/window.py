@@ -112,8 +112,87 @@ class StudioWindow:
         main.add(editor_panel, minsize=300)
         main.add(preview, minsize=180, width=230)
 
-        tk.Label(
+        # Make the complete left sidebar vertically scrollable.
+        explorer_canvas = tk.Canvas(
             explorer,
+            bg="#f8f9fc",
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        explorer_scrollbar = ttk.Scrollbar(
+            explorer,
+            orient="vertical",
+            command=explorer_canvas.yview,
+        )
+        explorer_canvas.configure(
+            yscrollcommand=explorer_scrollbar.set
+        )
+
+        explorer_scrollbar.pack(side="right", fill="y")
+        explorer_canvas.pack(side="left", fill="both", expand=True)
+
+        explorer_content = tk.Frame(
+            explorer_canvas,
+            bg="#f8f9fc",
+        )
+        explorer_window = explorer_canvas.create_window(
+            (0, 0),
+            window=explorer_content,
+            anchor="nw",
+        )
+
+        explorer_content.bind(
+            "<Configure>",
+            lambda event: explorer_canvas.configure(
+                scrollregion=explorer_canvas.bbox("all")
+            ),
+        )
+        explorer_canvas.bind(
+            "<Configure>",
+            lambda event: explorer_canvas.itemconfigure(
+                explorer_window,
+                width=event.width,
+            ),
+        )
+
+        def scroll_explorer(event):
+            if getattr(event, "num", None) == 4:
+                explorer_canvas.yview_scroll(-1, "units")
+            elif getattr(event, "num", None) == 5:
+                explorer_canvas.yview_scroll(1, "units")
+            elif getattr(event, "delta", 0):
+                explorer_canvas.yview_scroll(
+                    int(-event.delta / 120),
+                    "units",
+                )
+            return "break"
+
+        def enable_explorer_scroll(event=None):
+            explorer_canvas.bind_all(
+                "<MouseWheel>",
+                scroll_explorer,
+            )
+            explorer_canvas.bind_all(
+                "<Button-4>",
+                scroll_explorer,
+            )
+            explorer_canvas.bind_all(
+                "<Button-5>",
+                scroll_explorer,
+            )
+
+        def disable_explorer_scroll(event=None):
+            explorer_canvas.unbind_all("<MouseWheel>")
+            explorer_canvas.unbind_all("<Button-4>")
+            explorer_canvas.unbind_all("<Button-5>")
+
+        explorer_canvas.bind("<Enter>", enable_explorer_scroll)
+        explorer_canvas.bind("<Leave>", disable_explorer_scroll)
+        explorer_content.bind("<Enter>", enable_explorer_scroll)
+        explorer_content.bind("<Leave>", disable_explorer_scroll)
+
+        tk.Label(
+            explorer_content,
             text="RECENT PROJECTS",
             font=("Arial", 9, "bold"),
             bg="#f8f9fc",
@@ -121,7 +200,7 @@ class StudioWindow:
         ).pack(anchor="w", padx=10, pady=(8, 4))
 
         self.recent_project_list = tk.Listbox(
-            explorer,
+            explorer_content,
             height=5,
             font=("Arial", 9),
             bg="#f8f9fc",
@@ -131,13 +210,17 @@ class StudioWindow:
             relief="flat",
             activestyle="none",
         )
-        self.recent_project_list.pack(fill="x", padx=6, pady=(0, 8))
+        self.recent_project_list.pack(
+            fill="x",
+            padx=6,
+            pady=(0, 8),
+        )
         self.recent_project_list.bind(
             "<Double-Button-1>", self.open_selected_recent_project
         )
 
         tk.Label(
-            explorer,
+            explorer_content,
             text="SOURCE EXPLORER",
             font=("Arial", 9, "bold"),
             bg="#f8f9fc",
@@ -145,7 +228,8 @@ class StudioWindow:
         ).pack(anchor="w", padx=10, pady=10)
 
         self.file_list = tk.Listbox(
-            explorer,
+            explorer_content,
+            height=12,
             font=("Arial", 10),
             bg="#f8f9fc",
             fg="#263653",
@@ -154,7 +238,11 @@ class StudioWindow:
             relief="flat",
             activestyle="none",
         )
-        self.file_list.pack(fill="both", expand=True, padx=6, pady=4)
+        self.file_list.pack(
+            fill="x",
+            padx=6,
+            pady=4,
+        )
         self.file_list.bind("<<ListboxSelect>>", self.open_selected_file)
 
         tk.Label(
@@ -187,8 +275,51 @@ class StudioWindow:
         editor_scroll.pack(side="right", fill="y")
         self.editor.configure(yscrollcommand=editor_scroll.set)
 
-        tk.Label(
+        # Make the complete right preview panel vertically scrollable.
+        preview_canvas = tk.Canvas(
             preview,
+            bg="#f8f9fc",
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        preview_scrollbar = ttk.Scrollbar(
+            preview,
+            orient="vertical",
+            command=preview_canvas.yview,
+        )
+        preview_canvas.configure(
+            yscrollcommand=preview_scrollbar.set
+        )
+
+        preview_scrollbar.pack(side="right", fill="y")
+        preview_canvas.pack(side="left", fill="both", expand=True)
+
+        preview_content = tk.Frame(
+            preview_canvas,
+            bg="#f8f9fc",
+        )
+        preview_window = preview_canvas.create_window(
+            (0, 0),
+            window=preview_content,
+            anchor="nw",
+        )
+
+        preview_content.bind(
+            "<Configure>",
+            lambda event: preview_canvas.configure(
+                scrollregion=preview_canvas.bbox("all")
+            ),
+        )
+        preview_canvas.bind(
+            "<Configure>",
+            lambda event: preview_canvas.itemconfigure(
+                preview_window,
+                width=event.width,
+            ),
+        )
+
+        tk.Label(
+            preview_content,
             text="DEVICE PREVIEW",
             font=("Arial", 9, "bold"),
             bg="#f8f9fc",
@@ -196,7 +327,7 @@ class StudioWindow:
         ).pack(anchor="w", padx=12, pady=12)
 
         self.preview_canvas = tk.Canvas(
-            preview,
+            preview_content,
             width=190,
             height=300,
             bg="#dfe5ef",
@@ -205,7 +336,7 @@ class StudioWindow:
         self.preview_canvas.pack(padx=10, pady=8)
 
         tk.Label(
-            preview,
+            preview_content,
             textvariable=self.preview_status,
             font=("Arial", 11, "bold"),
             bg="#f8f9fc",
@@ -213,7 +344,7 @@ class StudioWindow:
         ).pack(anchor="w", padx=12, pady=(10, 4))
 
         tk.Label(
-            preview,
+            preview_content,
             textvariable=self.preview_specs,
             justify="left",
             font=("Arial", 9),
@@ -222,7 +353,7 @@ class StudioWindow:
         ).pack(anchor="w", padx=12)
 
         tk.Label(
-            preview,
+            preview_content,
             text="Preview reflects the current simulator state. "
                  "OS deployment is not connected yet.",
             wraplength=195,
@@ -248,7 +379,7 @@ class StudioWindow:
 
         self.console = tk.Text(
             console_frame,
-            height=9,
+            height=5,
             wrap="word",
             state="disabled",
             font=("DejaVu Sans Mono", 9),
@@ -259,7 +390,14 @@ class StudioWindow:
             padx=10,
             pady=8,
         )
-        self.console.pack(fill="both", expand=True)
+        console_scrollbar = ttk.Scrollbar(
+            console_frame,
+            orient="vertical",
+            command=self.console.yview,
+        )
+        console_scrollbar.pack(side="right", fill="y")
+        self.console.configure(yscrollcommand=console_scrollbar.set)
+        self.console.pack(side="left", fill="both", expand=True)
 
     def _toolbar_button(self, parent, label, command):
         tk.Button(
@@ -365,6 +503,102 @@ class StudioWindow:
         self._log(f"Opened project: {project.name}")
         self._log(f"Project location: {project.root}")
 
+    def _choose_project_template(self):
+        """Show a language selector and return the selected project settings."""
+        dialog = tk.Toplevel(self.window)
+        dialog.title("Choose Project Language")
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        dialog.configure(bg="#e9edf5")
+
+        result = {"settings": None}
+
+        tk.Label(
+            dialog,
+            text="CHOOSE PROJECT TYPE",
+            font=("Arial", 13, "bold"),
+            bg="#e9edf5",
+            fg="#263653",
+        ).pack(padx=24, pady=(20, 8))
+
+        tk.Label(
+            dialog,
+            text="Select the language or framework for your new project:",
+            font=("Arial", 9),
+            bg="#e9edf5",
+            fg="#52617a",
+        ).pack(padx=24, pady=(0, 12))
+
+        language = tk.StringVar(value="Python")
+
+        selector = ttk.Combobox(
+            dialog,
+            textvariable=language,
+            values=("Python", "C++", "Dart", "Flutter"),
+            state="readonly",
+            width=28,
+        )
+        selector.pack(padx=24, pady=(0, 18))
+        selector.focus_set()
+
+        def confirm():
+            choices = {
+                "Python": {
+                    "project_type": "application",
+                    "language": "python",
+                    "framework": None,
+                },
+                "C++": {
+                    "project_type": "application",
+                    "language": "cpp",
+                    "framework": None,
+                },
+                "Dart": {
+                    "project_type": "application",
+                    "language": "dart",
+                    "framework": None,
+                },
+                "Flutter": {
+                    "project_type": "mobile",
+                    "language": "dart",
+                    "framework": "flutter",
+                },
+            }
+            result["settings"] = choices[language.get()]
+            dialog.destroy()
+
+        def cancel():
+            dialog.destroy()
+
+        buttons = tk.Frame(dialog, bg="#e9edf5")
+        buttons.pack(fill="x", padx=24, pady=(0, 18))
+
+        ttk.Button(
+            buttons, text="CANCEL", command=cancel
+        ).pack(side="right", padx=(8, 0))
+
+        ttk.Button(
+            buttons, text="CONTINUE", command=confirm
+        ).pack(side="right")
+
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        dialog.bind("<Return>", lambda event: confirm())
+        dialog.bind("<Escape>", lambda event: cancel())
+
+        dialog.update_idletasks()
+        x = self.window.winfo_rootx() + (
+            self.window.winfo_width() - dialog.winfo_width()
+        ) // 2
+        y = self.window.winfo_rooty() + (
+            self.window.winfo_height() - dialog.winfo_height()
+        ) // 2
+        dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+        dialog.grab_set()
+        self.window.wait_window(dialog)
+
+        return result["settings"]
+
     def new_project(self):
         name = simpledialog.askstring(
             "New VDL Project",
@@ -385,6 +619,11 @@ class StudioWindow:
             )
             return
 
+        template_settings = self._choose_project_template()
+
+        if template_settings is None:
+            return
+
         parent = filedialog.askdirectory(
             title="Choose where to create the project",
             mustexist=True,
@@ -400,9 +639,7 @@ class StudioWindow:
             project = self.project_manager.create_project(
                 destination,
                 name,
-                project_type="application",
-                language="python",
-                entry_point="main.py",
+                **template_settings,
             )
         except (ProjectManagerError, OSError, ValueError) as error:
             messagebox.showerror("Project creation failed", str(error))
