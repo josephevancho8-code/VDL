@@ -95,14 +95,26 @@ class StudioWindow:
             font=("Arial", 9),
         ).pack(fill="x", padx=16, pady=(0, 6))
 
-        main = tk.PanedWindow(
+        # Main workspace: horizontal columns inside a vertical splitter.
+        workspace = tk.PanedWindow(
             self.window,
+            orient=tk.VERTICAL,
+            sashwidth=7,
+            sashrelief="raised",
+            bg="#c4cedd",
+            bd=0,
+        )
+        workspace.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+
+        main = tk.PanedWindow(
+            workspace,
             orient=tk.HORIZONTAL,
-            sashwidth=5,
+            sashwidth=7,
+            sashrelief="raised",
             bg="#d5dce8",
             bd=0,
         )
-        main.pack(fill="both", expand=True, padx=12)
+        workspace.add(main, minsize=250, stretch="always")
 
         explorer = tk.Frame(main, bg="#f8f9fc", width=190)
         editor_panel = tk.Frame(main, bg="#ffffff")
@@ -363,41 +375,86 @@ class StudioWindow:
             fg="#8490a4",
         ).pack(anchor="w", padx=12, pady=12)
 
-        console_frame = tk.Frame(self.window, bg="#202631")
-        console_frame.pack(fill="both", padx=12, pady=(10, 12))
+        # Tabbed development workspace inspired by Android Studio.
+        console_frame = tk.Frame(workspace, bg="#202631")
+        workspace.add(
+            console_frame,
+            minsize=100,
+            height=190,
+            stretch="never",
+        )
 
-        console_header = tk.Frame(console_frame, bg="#202631")
-        console_header.pack(fill="x", padx=10, pady=5)
+        self.tool_notebook = ttk.Notebook(console_frame)
+        self.tool_notebook.pack(fill="both", expand=True)
+
+        self.console_tab, self.console = self._create_output_tab(
+            self.tool_notebook,
+            "Console",
+        )
+        self.build_tab, self.build_output = self._create_output_tab(
+            self.tool_notebook,
+            "Build Output",
+        )
+        self.tests_tab, self.test_results = self._create_output_tab(
+            self.tool_notebook,
+            "Test Results",
+        )
+
+        terminal_tab = tk.Frame(
+            self.tool_notebook,
+            bg="#202631",
+        )
+        self.tool_notebook.add(terminal_tab, text="Terminal")
 
         tk.Label(
-            console_header,
-            text="BUILD & TEST CONSOLE",
-            font=("Arial", 9, "bold"),
+            terminal_tab,
+            text="VDL CONTROLLED TERMINAL",
+            font=("Arial", 10, "bold"),
             bg="#202631",
             fg="#dce6f7",
-        ).pack(side="left")
+        ).pack(anchor="w", padx=14, pady=(16, 6))
 
-        self.console = tk.Text(
-            console_frame,
-            height=5,
+        tk.Label(
+            terminal_tab,
+            text=(
+                "The integrated terminal is planned. Commands will run "
+                "inside a controlled project environment, not through "
+                "unrestricted access to your host computer."
+            ),
+            wraplength=650,
+            justify="left",
+            font=("Arial", 9),
+            bg="#202631",
+            fg="#aebbd0",
+        ).pack(anchor="w", padx=14, pady=4)
+
+        diagnostics_tab = tk.Frame(
+            self.tool_notebook,
+            bg="#202631",
+        )
+        self.tool_notebook.add(diagnostics_tab, text="Diagnostics")
+
+        self.diagnostics_output = tk.Text(
+            diagnostics_tab,
             wrap="word",
             state="disabled",
             font=("DejaVu Sans Mono", 9),
             bg="#202631",
             fg="#dce6f7",
-            insertbackground="white",
             relief="flat",
             padx=10,
             pady=8,
         )
-        console_scrollbar = ttk.Scrollbar(
-            console_frame,
-            orient="vertical",
-            command=self.console.yview,
+        self.diagnostics_output.pack(
+            fill="both",
+            expand=True,
         )
-        console_scrollbar.pack(side="right", fill="y")
-        self.console.configure(yscrollcommand=console_scrollbar.set)
-        self.console.pack(side="left", fill="both", expand=True)
+        self._append_output(
+            self.diagnostics_output,
+            "Project diagnostics will appear here as VDL tools are integrated.",
+        )
+
+        self.active_output_widget = self.build_output
 
     def _toolbar_button(self, parent, label, command):
         tk.Button(
@@ -414,6 +471,41 @@ class StudioWindow:
             padx=12,
             pady=7,
         ).pack(side="left", padx=3)
+
+    def _create_output_tab(self, notebook, title):
+        frame = tk.Frame(notebook, bg="#202631")
+        notebook.add(frame, text=title)
+
+        output = tk.Text(
+            frame,
+            height=5,
+            wrap="word",
+            state="disabled",
+            font=("DejaVu Sans Mono", 9),
+            bg="#202631",
+            fg="#dce6f7",
+            insertbackground="white",
+            relief="flat",
+            padx=10,
+            pady=8,
+        )
+
+        scrollbar = ttk.Scrollbar(
+            frame,
+            orient="vertical",
+            command=output.yview,
+        )
+        scrollbar.pack(side="right", fill="y")
+        output.configure(yscrollcommand=scrollbar.set)
+        output.pack(side="left", fill="both", expand=True)
+
+        return frame, output
+
+    def _append_output(self, widget, message):
+        widget.configure(state="normal")
+        widget.insert("end", message + "\\n")
+        widget.see("end")
+        widget.configure(state="disabled")
 
     def _log(self, message):
         self.console.configure(state="normal")
@@ -798,8 +890,20 @@ class StudioWindow:
             return
 
         self.worker_running = True
-        self._log("")
-        self._log(f"===== {title} =====")
+
+        if "TEST" in title.upper():
+            self.active_output_widget = self.test_results
+            self.tool_notebook.select(self.tests_tab)
+        else:
+            self.active_output_widget = self.build_output
+            self.tool_notebook.select(self.build_tab)
+
+        self._append_output(self.active_output_widget, "")
+        self._append_output(
+            self.active_output_widget,
+            f"===== {title} =====",
+        )
+        self._log(f"Started: {title}")
 
         def worker():
             try:
@@ -871,7 +975,10 @@ class StudioWindow:
                 if message == "__VDL_TASK_FINISHED__":
                     self.worker_running = False
                 else:
-                    self._log(message)
+                    self._append_output(
+                        self.active_output_widget,
+                        message,
+                    )
 
         except queue.Empty:
             pass
