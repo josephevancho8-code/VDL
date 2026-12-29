@@ -1,0 +1,10 @@
+{
+    "schema_version": 1,
+    "project_id": "vdl-demo-virtual-os",
+    "name": "VDL Demo Virtual OS",
+    "project_type": "virtual_os",
+    "language": "python",
+    "framework": null,
+    "version": "0.1.0",
+    "entry_point": "main.py"
+}

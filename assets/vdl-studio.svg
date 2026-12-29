@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fcff"/>
+      <stop offset="1" stop-color="#c5d9ff"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00c8ff"/>
+      <stop offset="0.5" stop-color="#075bff"/>
+      <stop offset="1" stop-color="#8b20ff"/>
+    </linearGradient>
+    <linearGradient id="bottom" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#087cff"/>
+      <stop offset="1" stop-color="#7924ed"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="12" y="12" width="488" height="488" rx="100" fill="url(#bg)"/>
+  <rect x="55" y="65" width="402" height="340" rx="48"
+        fill="#ffffff" fill-opacity=".72" stroke="#78a9ef" stroke-width="12"/>
+  <circle cx="105" cy="108" r="13" fill="#ff6078"/>
+  <circle cx="147" cy="108" r="13" fill="#ffd34d"/>
+  <circle cx="189" cy="108" r="13" fill="#35d987"/>
+
+  <path d="M75 290 C145 385 350 365 425 150"
+        fill="none" stroke="url(#blue)" stroke-width="17" stroke-linecap="round"/>
+
+  <text x="256" y="285" text-anchor="middle"
+        font-family="DejaVu Sans, sans-serif" font-size="142"
+        font-weight="bold" letter-spacing="-12" fill="url(#blue)">VDL</text>
+
+  <path d="M240 220 L240 275 L284 247 Z" fill="white"/>
+
+  <rect x="12" y="375" width="488" height="125" rx="0" fill="url(#bottom)"/>
+  <path d="M12 390 Q256 330 500 390 L500 500 L12 500 Z" fill="url(#bottom)"/>
+  <text x="256" y="465" text-anchor="middle"
+        font-family="DejaVu Sans, sans-serif" font-size="76"
+        font-weight="bold" fill="white">Studio</text>
+</svg>

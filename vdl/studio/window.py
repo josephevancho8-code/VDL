@@ -9,6 +9,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from vdl.studio.project_manager import ProjectManager, ProjectManagerError
+
 
 class StudioWindow:
     def __init__(self, root, lifecycle_manager, device):
@@ -16,8 +18,12 @@ class StudioWindow:
         self.manager = lifecycle_manager
         self.device = device
 
-        self.project_root = Path(__file__).resolve().parents[2]
-        self.os_root = self.project_root / "workspace" / "os"
+        self.vdl_root = Path(__file__).resolve().parents[2]
+        self.os_root = self.vdl_root / "workspace" / "os"
+
+        self.project_manager = ProjectManager()
+        self.current_project = self.project_manager.open_project(self.os_root)
+        self.project_root = self.current_project.root
 
         self.current_file = None
         self.output_queue = queue.Queue()
@@ -30,6 +36,9 @@ class StudioWindow:
         self.window.configure(bg="#e9edf5")
 
         self.file_label = tk.StringVar(value="No file selected")
+        self.active_project_label = tk.StringVar(
+            value=f"PROJECT: {self.current_project.name}"
+        )
         self.preview_status = tk.StringVar()
         self.preview_specs = tk.StringVar()
 
@@ -50,11 +59,22 @@ class StudioWindow:
             fg="#263653",
         ).pack(side="left", padx=(4, 18))
 
+        self._toolbar_button(toolbar, "NEW PROJECT", self.new_project)
+        self._toolbar_button(toolbar, "OPEN PROJECT", self.open_project)
         self._toolbar_button(toolbar, "NEW FILE", self.new_file)
         self._toolbar_button(toolbar, "SAVE", self.save_file)
         self._toolbar_button(toolbar, "BUILD", self.run_build)
         self._toolbar_button(toolbar, "RUN TESTS", self.run_tests)
         self._toolbar_button(toolbar, "REFRESH", self.refresh_files)
+
+        tk.Label(
+            self.window,
+            textvariable=self.active_project_label,
+            anchor="w",
+            bg="#e9edf5",
+            fg="#3978d4",
+            font=("Arial", 9, "bold"),
+        ).pack(fill="x", padx=16, pady=(0, 4))
 
         tk.Label(
             self.window,
@@ -229,22 +249,110 @@ class StudioWindow:
         self.console.see("end")
         self.console.configure(state="disabled")
 
+    def _set_project(self, project):
+        self.current_project = project
+        self.project_root = project.root
+        self.current_file = None
+
+        self.active_project_label.set(f"PROJECT: {project.name}")
+        self.file_label.set("No file selected")
+        self.editor.delete("1.0", "end")
+
+        self.refresh_files()
+        self._log(f"Opened project: {project.name}")
+        self._log(f"Project location: {project.root}")
+
+    def new_project(self):
+        name = simpledialog.askstring(
+            "New VDL Project",
+            "Enter a project name:",
+            parent=self.window,
+        )
+
+        if not name:
+            return
+
+        name = name.strip()
+
+        if not name or Path(name).name != name or name in {".", ".."}:
+            messagebox.showerror(
+                "Invalid project name",
+                "Enter a project name without directory paths.",
+                parent=self.window,
+            )
+            return
+
+        parent = filedialog.askdirectory(
+            title="Choose where to create the project",
+            mustexist=True,
+            parent=self.window,
+        )
+
+        if not parent:
+            return
+
+        destination = Path(parent) / name
+
+        try:
+            project = self.project_manager.create_project(
+                destination,
+                name,
+                project_type="application",
+                language="python",
+                entry_point="main.py",
+            )
+        except (ProjectManagerError, OSError, ValueError) as error:
+            messagebox.showerror("Project creation failed", str(error))
+            return
+
+        self._set_project(project)
+
+    def open_project(self):
+        directory = filedialog.askdirectory(
+            title="Select a VDL project folder (select the project itself)",
+            initialdir=str(self.project_root.parent),
+            mustexist=True,
+            parent=self.window,
+        )
+
+        if not directory:
+            return
+
+        selected_path = Path(directory).expanduser().resolve()
+        manifest_path = selected_path / "vdl-project.json"
+
+        self._log(f"OPEN PROJECT selected: {selected_path}")
+        self._log(f"Manifest expected at: {manifest_path}")
+        self._log(f"Manifest exists: {manifest_path.is_file()}")
+
+        try:
+            project = self.project_manager.open_project(selected_path)
+        except (ProjectManagerError, OSError, ValueError) as error:
+            self._log(f"OPEN PROJECT ERROR: {error}")
+            messagebox.showerror(
+                "Open project failed",
+                f"Selected folder:\n{selected_path}\n\nError:\n{error}",
+                parent=self.window,
+            )
+            return
+
+        self._set_project(project)
+
     def _safe_path(self, path):
         resolved = Path(path).resolve()
 
         try:
-            resolved.relative_to(self.os_root.resolve())
+            resolved.relative_to(self.project_root.resolve())
         except ValueError:
-            raise ValueError("Files must remain inside workspace/os.")
+            raise ValueError("Files must remain inside the active project.")
 
         return resolved
 
     def refresh_files(self):
         self.file_list.delete(0, "end")
-        self.os_root.mkdir(parents=True, exist_ok=True)
 
         files = sorted(
-            path for path in self.os_root.rglob("*")
+            path for path in self.project_root.rglob("*")
             if path.is_file()
             and path.suffix in {".py", ".md", ".json", ".txt"}
             and "__pycache__" not in path.parts
@@ -256,7 +364,7 @@ class StudioWindow:
         for path in files:
             self.file_list.insert(
                 "end",
-                str(path.relative_to(self.os_root)),
+                str(path.relative_to(self.project_root)),
             )
 
     def open_selected_file(self, event=None):
@@ -304,7 +412,7 @@ class StudioWindow:
             )
             return
 
-        target = self._safe_path(self.os_root / name)
+        target = self._safe_path(self.project_root / name)
 
         if target.exists():
             messagebox.showerror(
@@ -344,7 +452,7 @@ class StudioWindow:
         self._log(f"Saved: {target.name}")
         self.refresh_files()
 
-    def _run_command(self, title, command):
+    def _run_command(self, title, command, cwd=None):
         if self.worker_running:
             self._log("A build or test operation is already running.")
             return
@@ -357,7 +465,7 @@ class StudioWindow:
             try:
                 result = subprocess.run(
                     command,
-                    cwd=self.project_root,
+                    cwd=cwd or self.project_root,
                     capture_output=True,
                     text=True,
                     timeout=180,
@@ -386,13 +494,13 @@ class StudioWindow:
         self.save_file_if_needed()
 
         self._run_command(
-            "VIRTUAL OS BUILD CHECK",
+            f"PROJECT BUILD CHECK: {self.current_project.name}",
             [
                 sys.executable,
                 "-m",
                 "compileall",
                 "-q",
-                "workspace/os",
+                str(self.project_root),
             ],
         )
 
@@ -408,6 +516,7 @@ class StudioWindow:
                 "discover",
                 "-v",
             ],
+            cwd=self.vdl_root,
         )
 
     def save_file_if_needed(self):
