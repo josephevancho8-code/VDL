@@ -10,6 +10,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from vdl.studio.project_manager import ProjectManager, ProjectManagerError
+from vdl.studio.recent_projects import RecentProjectsError, RecentProjectsStore
 
 
 class StudioWindow:
@@ -22,6 +23,14 @@ class StudioWindow:
         self.os_root = self.vdl_root / "workspace" / "os"
 
         self.project_manager = ProjectManager()
+        self.recent_projects = None
+        self.recent_projects_error = None
+        self.recent_project_entries = []
+        try:
+            self.recent_projects = RecentProjectsStore()
+        except RecentProjectsError as error:
+            # A damaged registry must not prevent Studio from opening.
+            self.recent_projects_error = str(error)
         self.current_project = self.project_manager.open_project(self.os_root)
         self.project_root = self.current_project.root
 
@@ -43,6 +52,7 @@ class StudioWindow:
         self.preview_specs = tk.StringVar()
 
         self._build_interface()
+        self._remember_project(self.current_project)
         self.refresh_files()
         self._update_preview()
         self._poll_output()
@@ -101,6 +111,30 @@ class StudioWindow:
         main.add(explorer, minsize=140, width=190)
         main.add(editor_panel, minsize=300)
         main.add(preview, minsize=180, width=230)
+
+        tk.Label(
+            explorer,
+            text="RECENT PROJECTS",
+            font=("Arial", 9, "bold"),
+            bg="#f8f9fc",
+            fg="#65738a",
+        ).pack(anchor="w", padx=10, pady=(8, 4))
+
+        self.recent_project_list = tk.Listbox(
+            explorer,
+            height=5,
+            font=("Arial", 9),
+            bg="#f8f9fc",
+            fg="#263653",
+            selectbackground="#dce6f7",
+            selectforeground="#263653",
+            relief="flat",
+            activestyle="none",
+        )
+        self.recent_project_list.pack(fill="x", padx=6, pady=(0, 8))
+        self.recent_project_list.bind(
+            "<Double-Button-1>", self.open_selected_recent_project
+        )
 
         tk.Label(
             explorer,
@@ -249,6 +283,74 @@ class StudioWindow:
         self.console.see("end")
         self.console.configure(state="disabled")
 
+    def _remember_project(self, project):
+        if self.recent_projects is None:
+            if self.recent_projects_error:
+                self._log(
+                    "Recent projects unavailable: "
+                    + self.recent_projects_error
+                )
+                self.recent_projects_error = None
+            return
+
+        try:
+            self.recent_projects.add(project)
+            self.refresh_recent_projects()
+        except (RecentProjectsError, OSError, ValueError) as error:
+            self._log(f"Could not update recent projects: {error}")
+
+    def refresh_recent_projects(self):
+        self.recent_project_list.delete(0, "end")
+        self.recent_project_entries = []
+
+        if self.recent_projects is None:
+            return
+
+        try:
+            entries = self.recent_projects.list_projects()
+        except (RecentProjectsError, OSError, ValueError) as error:
+            self._log(f"Could not load recent projects: {error}")
+            return
+
+        self.recent_project_entries = entries
+        for entry in entries:
+            label = entry.name
+            if not entry.exists:
+                label = f"[MISSING] {label}"
+            self.recent_project_list.insert("end", label)
+
+    def open_selected_recent_project(self, event=None):
+        selection = self.recent_project_list.curselection()
+        if not selection:
+            return
+
+        index = selection[0]
+        if index >= len(self.recent_project_entries):
+            return
+
+        entry = self.recent_project_entries[index]
+        if not entry.exists:
+            messagebox.showwarning(
+                "Project folder missing",
+                f"The project folder could not be found:\n\n{entry.root}",
+                parent=self.window,
+            )
+            self._log(f"Recent project is missing: {entry.root}")
+            return
+
+        try:
+            project = self.project_manager.open_project(entry.root)
+        except (ProjectManagerError, OSError, ValueError) as error:
+            self._log(f"Could not reopen recent project: {error}")
+            messagebox.showerror(
+                "Open recent project failed",
+                f"Project: {entry.name}\n\nError:\n{error}",
+                parent=self.window,
+            )
+            return
+
+        self._set_project(project)
+
     def _set_project(self, project):
         self.current_project = project
         self.project_root = project.root
@@ -258,6 +360,7 @@ class StudioWindow:
         self.file_label.set("No file selected")
         self.editor.delete("1.0", "end")
 
+        self._remember_project(project)
         self.refresh_files()
         self._log(f"Opened project: {project.name}")
         self._log(f"Project location: {project.root}")
