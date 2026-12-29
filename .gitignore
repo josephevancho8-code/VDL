@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+builds/*
+logs/*
+
+# Generated virtual device data
+workspace/storage/
+workspace/profiles/
+
+# Build output and logs
+builds/
+logs/
+
+# Local patch backups
+*.pre_search

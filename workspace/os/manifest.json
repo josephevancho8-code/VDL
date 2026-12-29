@@ -1,0 +1,23 @@
+{
+    "name": "VDL Virtual OS",
+    "display_name": "Virtual OS",
+    "version": "0.1.0",
+    "apps": [
+        {
+            "id": "settings",
+            "name": "Settings"
+        },
+        {
+            "id": "files",
+            "name": "Files"
+        },
+        {
+            "id": "browser",
+            "name": "Browser"
+        },
+        {
+            "id": "music",
+            "name": "Music"
+        }
+    ]
+}

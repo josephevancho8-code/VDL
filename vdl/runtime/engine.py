@@ -1,0 +1,226 @@
+"""Virtual OS runtime engine for VDL."""
+
+import json
+
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+
+class OSState(str, Enum):
+    OFF = "off"
+    BOOTING = "booting"
+    HOME = "home"
+    APP = "app"
+
+
+class OSRuntimeError(RuntimeError):
+    """Raised when an invalid OS runtime operation is attempted."""
+
+
+@dataclass(frozen=True)
+class Screen:
+    screen_id: str
+    title: str
+    content: str
+    screen_type: str = "system"
+
+
+class OSRuntime:
+    """Runs the initial guest operating system inside a VDL device."""
+
+    def __init__(self, os_directory, storage_manager=None):
+        self.os_directory = Path(os_directory).resolve()
+        self.storage_manager = storage_manager
+        self.manifest_path = self.os_directory / "manifest.json"
+
+        self.state = OSState.OFF
+        self.current_screen = None
+        self.current_app = None
+        self.boot_log = []
+        self.manifest = None
+
+        self._load_manifest()
+
+    def _load_manifest(self):
+        if not self.manifest_path.is_file():
+            raise FileNotFoundError(
+                f"OS manifest not found: {self.manifest_path}"
+            )
+
+        with self.manifest_path.open("r", encoding="utf-8") as file:
+            manifest = json.load(file)
+
+        required = {"name", "version", "display_name", "apps"}
+
+        if not isinstance(manifest, dict):
+            raise ValueError("OS manifest must contain a JSON object.")
+
+        if not required.issubset(manifest):
+            raise ValueError("OS manifest is missing required fields.")
+
+        if not all(
+            isinstance(manifest[key], str) and manifest[key].strip()
+            for key in ("name", "version", "display_name")
+        ):
+            raise ValueError("OS identity fields must be non-empty strings.")
+
+        if not isinstance(manifest["apps"], list):
+            raise ValueError("OS apps must be a list.")
+
+        for app in manifest["apps"]:
+            if (
+                not isinstance(app, dict)
+                or not isinstance(app.get("id"), str)
+                or not isinstance(app.get("name"), str)
+                or not app["id"].strip()
+                or not app["name"].strip()
+            ):
+                raise ValueError("Every app needs a valid id and name.")
+
+        self.manifest = manifest
+
+    def boot(self):
+        if self.state != OSState.OFF:
+            raise OSRuntimeError(
+                f"Cannot boot OS while state is {self.state.value}."
+            )
+
+        self.state = OSState.BOOTING
+        self.boot_log = []
+
+        phases = [
+            "Initializing virtual hardware",
+            "Loading operating system manifest",
+            "Starting system services",
+            "Preparing user interface",
+        ]
+
+        for phase in phases:
+            self.boot_log.append(phase)
+
+        self.state = OSState.HOME
+        self.current_app = None
+        self.current_screen = Screen(
+            screen_id="home",
+            title=self.manifest["display_name"],
+            content="Welcome. Your virtual operating system is running.",
+        )
+
+        self.boot_log.append("System ready")
+        return self.current_screen
+
+    def open_app(self, app_id):
+        if self.state not in (OSState.HOME, OSState.APP):
+            raise OSRuntimeError("OS must be running before opening apps.")
+
+        app = next(
+            (
+                item for item in self.manifest["apps"]
+                if item["id"] == app_id
+            ),
+            None,
+        )
+
+        if app is None:
+            raise OSRuntimeError(f"Application not found: {app_id}")
+
+        self.current_app = app_id
+        self.state = OSState.APP
+
+        self.current_screen = Screen(
+            screen_id=f"app:{app_id}",
+            title=app["name"],
+            content=f"{app['name']} is running.",
+            screen_type="app",
+        )
+
+        return self.current_screen
+
+    def go_home(self):
+        if self.state not in (OSState.HOME, OSState.APP):
+            raise OSRuntimeError("OS home screen is not available.")
+
+        self.state = OSState.HOME
+        self.current_app = None
+
+        self.current_screen = Screen(
+            screen_id="home",
+            title=self.manifest["display_name"],
+            content="Welcome. Your virtual operating system is running.",
+        )
+
+        return self.current_screen
+
+    def shutdown(self):
+        if self.state == OSState.OFF:
+            raise OSRuntimeError("OS is already shut down.")
+
+        self.current_app = None
+        self.current_screen = None
+        self.state = OSState.OFF
+
+        self.boot_log.append("Operating system shut down")
+
+    def get_device_information(self, profile):
+        """Return live OS and virtual hardware information."""
+        return {
+            "os_name": self.manifest["display_name"],
+            "os_version": self.manifest["version"],
+            "device_name": profile.name,
+            "device_type": profile.device_type.title(),
+            "resolution": (
+                f"{profile.screen_width} × {profile.screen_height}"
+            ),
+            "memory": f"{profile.ram_mb} MB",
+            "cpu": f"{profile.cpu_cores} cores",
+            "storage": f"{profile.storage_mb} MB",
+        }
+
+    def get_available_apps(self):
+        return list(self.manifest["apps"])
+
+    def _require_storage(self):
+        if self.storage_manager is None:
+            raise OSRuntimeError("Storage is not configured for this device.")
+
+        return self.storage_manager
+
+    def list_files(self, virtual_path=""):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.list_directory(virtual_path)
+
+    def create_folder(self, virtual_path):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.create_folder(virtual_path)
+
+    def write_file(self, virtual_path, content):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.write_text(virtual_path, content)
+
+    def read_file(self, virtual_path):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.read_text(virtual_path)
+
+    def copy_file(self, source_path, destination_path):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.copy(source_path, destination_path)
+
+    def move_file(self, source_path, destination_path):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.move(source_path, destination_path)
+
+    def rename_file(self, virtual_path, new_name):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.rename(virtual_path, new_name)
+
+    def delete_file(self, virtual_path, recursive=False):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.delete(virtual_path, recursive=recursive)
+
+    def get_storage_information(self):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.storage_information()
+
+    def get_storage_volumes(self):
+        return self._require_storage().list_volumes()
