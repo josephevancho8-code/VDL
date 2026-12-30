@@ -93,6 +93,20 @@ class DeviceWindow:
             pady=8,
         ).pack(side="right", padx=5)
 
+        tk.Button(
+            header,
+            text="OS MANAGER",
+            command=self._open_os_manager,
+            font=("Arial", 9, "bold"),
+            bg="#354762",
+            fg="white",
+            activebackground="#293951",
+            activeforeground="white",
+            relief="flat",
+            padx=14,
+            pady=8,
+        ).pack(side="right", padx=5)
+
         self._build_hardware_toolbar()
 
         content = tk.Frame(self.root, bg="#e9edf5")
@@ -302,6 +316,28 @@ class DeviceWindow:
             fg="#8490a4",
         )
         footer.pack(pady=(0, 12))
+
+    def _open_os_manager(self):
+        from vdl.display.os_manager import OSManagerWindow
+
+        if not hasattr(self.runtime, "os_library"):
+            messagebox.showerror(
+                "OS Manager",
+                "No OS library is connected.",
+                parent=self.root
+            )
+            return
+
+        existing = getattr(self, "os_manager_window", None)
+
+        if existing is not None and existing.window.winfo_exists():
+            existing.refresh()
+            existing.window.lift()
+            return
+
+        self.os_manager_window = OSManagerWindow(
+            self.root, self.runtime
+        )
 
     def _open_studio(self):
         StudioWindow(

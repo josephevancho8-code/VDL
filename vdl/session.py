@@ -9,7 +9,7 @@ from vdl.devices.profiles import (
 from vdl.core.lifecycle import DeviceLifecycleManager
 from vdl.runtime.engine import OSRuntime
 from vdl.runtime.environment import RuntimeEnvironment
-from vdl.runtime.os_installation import initialize_installed_os
+from vdl.runtime.os_library import VirtualOSLibrary
 from vdl.storage.manager import StorageManager
 from vdl.paths import DATA_ROOT, WORKSPACE_ROOT, initialize_user_workspace
 
@@ -41,23 +41,43 @@ def create_session():
     lifecycle_manager = DeviceLifecycleManager(profile_manager)
     device = lifecycle_manager.create_device(DEMO_DEVICE_ID)
 
-    storage_manager = StorageManager(
+    environment = RuntimeEnvironment()
+
+    library = VirtualOSLibrary(
+        DATA_ROOT / "virtual-os" / device.device_id,
         WORKSPACE_ROOT / "storage" / device.device_id,
+        runtime_environment=environment,
+    )
+
+    default_system = library.initialize_default(
+        WORKSPACE_ROOT / "os"
+    )
+
+    selection_error = None
+
+    try:
+        selected = library.active_system()
+    except Exception as error:
+        selected = default_system
+        selection_error = str(error)
+        print(
+            "VDL: Selected OS unavailable. "
+            f"Using default OS. Reason: {error}"
+        )
+
+    storage_manager = StorageManager(
+        selected.storage_directory,
         device.profile.storage_mb,
     )
 
-    environment = RuntimeEnvironment()
-
-    installed_os = initialize_installed_os(
-        WORKSPACE_ROOT / "os",
-        DATA_ROOT / "virtual-os" / device.device_id / "installed",
-        runtime_environment=environment,
-    )
-
     runtime = OSRuntime(
-        installed_os,
+        selected.os_directory,
         storage_manager=storage_manager,
         runtime_environment=environment,
     )
+
+    runtime.os_library = library
+    runtime.os_installation_id = selected.installation_id
+    runtime.os_selection_error = selection_error
 
     return lifecycle_manager, device, runtime, profile_manager

@@ -47,6 +47,7 @@ def run_native(manager, device, runtime, profiles):
         button(toolbar, "Resume", controller._resume)
         button(toolbar, "Stop", controller._stop)
         button(toolbar, "Open Studio", controller._open_studio)
+        button(toolbar, "OS Manager", controller._open_os_manager)
 
         layout.append(toolbar)
 
