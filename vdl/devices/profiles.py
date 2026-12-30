@@ -13,6 +13,8 @@ DEVICE_TYPES = {
     "tablet",
     "laptop",
     "workstation",
+    "television",
+    "console",
 }
 
 

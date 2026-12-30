@@ -176,6 +176,54 @@ class VirtualFilesystem:
 
         return target
 
+    def write_bytes(self, virtual_path, content):
+        """Atomically write binary data within virtual storage limits."""
+        if not isinstance(content, bytes):
+            raise TypeError("File content must be bytes.")
+
+        target = self._resolve(virtual_path)
+
+        if target == self.root:
+            raise ValueError("A filename is required.")
+
+        if not target.parent.is_dir():
+            raise FileNotFoundError("Parent directory does not exist.")
+
+        if target.is_dir():
+            raise IsADirectoryError(str(virtual_path))
+
+        existing_size = target.stat().st_size if target.is_file() else 0
+        projected_usage = self._used_bytes() - existing_size + len(content)
+
+        if projected_usage > self.capacity_bytes:
+            raise StorageLimitError("Virtual storage capacity exceeded.")
+
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=".vdl-write-",
+            dir=target.parent,
+        )
+
+        try:
+            with os.fdopen(fd, "wb") as file:
+                file.write(content)
+
+            os.replace(temporary_name, target)
+
+        except Exception:
+            Path(temporary_name).unlink(missing_ok=True)
+            raise
+
+        return target
+
+    def read_bytes(self, virtual_path):
+        """Read binary data from a regular file in virtual storage."""
+        target = self._resolve(virtual_path)
+
+        if not target.is_file():
+            raise FileNotFoundError(str(virtual_path))
+
+        return target.read_bytes()
+
     def read_text(self, virtual_path, encoding="utf-8"):
         target = self._resolve(virtual_path)
 

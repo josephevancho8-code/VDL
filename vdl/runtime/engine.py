@@ -2,6 +2,11 @@
 
 import json
 
+from vdl.runtime.applications import (
+    ApplicationManager,
+    ApplicationManagerError,
+)
+
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -27,6 +32,26 @@ class Screen:
 
 
 class OSRuntime:
+    def _get_application_manager(self):
+        """Initialize application management only when it is needed."""
+        if self.storage_manager is None:
+            raise OSRuntimeError(
+                "Application management requires virtual storage."
+            )
+
+        if self.application_manager is None:
+            try:
+                self.application_manager = ApplicationManager(
+                    self.storage_manager,
+                    system_apps=self.manifest["apps"],
+                )
+            except ApplicationManagerError as error:
+                raise OSRuntimeError(
+                    f"Application manager initialization failed: {error}"
+                ) from error
+
+        return self.application_manager
+
     """Runs the initial guest operating system inside a VDL device."""
 
     def __init__(self, os_directory, storage_manager=None):
@@ -41,6 +66,7 @@ class OSRuntime:
         self.manifest = None
 
         self._load_manifest()
+        self.application_manager = None
 
     def _load_manifest(self):
         if not self.manifest_path.is_file():
@@ -123,6 +149,18 @@ class OSRuntime:
         )
 
         if app is None:
+            try:
+                installed = self._get_application_manager().get_application(app_id)
+            except ApplicationManagerError as error:
+                raise OSRuntimeError(str(error)) from error
+
+            if installed is not None:
+                app = {
+                    "id": app_id,
+                    "name": installed.get("name", app_id),
+                }
+
+        if app is None:
             raise OSRuntimeError(f"Application not found: {app_id}")
 
         self.current_app = app_id
@@ -136,7 +174,6 @@ class OSRuntime:
         )
 
         return self.current_screen
-
     def go_home(self):
         if self.state not in (OSState.HOME, OSState.APP):
             raise OSRuntimeError("OS home screen is not available.")
@@ -178,8 +215,37 @@ class OSRuntime:
         }
 
     def get_available_apps(self):
-        return list(self.manifest["apps"])
+        apps = [dict(app) for app in self.manifest["apps"]]
+        known_ids = {app["id"] for app in apps}
 
+        if self.storage_manager is not None:
+            try:
+                installed_apps = (
+                    self._get_application_manager().list_applications()
+                )
+            except ApplicationManagerError as error:
+                raise OSRuntimeError(str(error)) from error
+
+            for application in installed_apps:
+                app_id = (
+                    application.get("id")
+                    or application.get("project_id")
+                )
+
+                if not isinstance(app_id, str) or not app_id:
+                    continue
+
+                if app_id in known_ids:
+                    continue
+
+                apps.append({
+                    "id": app_id,
+                    "name": application.get("name", app_id),
+                    "source": "installed",
+                })
+                known_ids.add(app_id)
+
+        return apps
     def _require_storage(self):
         if self.storage_manager is None:
             raise OSRuntimeError("Storage is not configured for this device.")
@@ -201,6 +267,14 @@ class OSRuntime:
     def read_file(self, virtual_path):
         filesystem = self._require_storage().get_active_filesystem()
         return filesystem.read_text(virtual_path)
+
+    def write_bytes(self, virtual_path, content):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.write_bytes(virtual_path, content)
+
+    def read_bytes(self, virtual_path):
+        filesystem = self._require_storage().get_active_filesystem()
+        return filesystem.read_bytes(virtual_path)
 
     def copy_file(self, source_path, destination_path):
         filesystem = self._require_storage().get_active_filesystem()
@@ -224,3 +298,21 @@ class OSRuntime:
 
     def get_storage_volumes(self):
         return self._require_storage().list_volumes()
+    def install_application(self, package_data):
+        """Safely install a VDL application package."""
+        try:
+            return self._get_application_manager().install_package(package_data)
+        except ApplicationManagerError as error:
+            raise OSRuntimeError(str(error)) from error
+
+    def uninstall_application(self, app_id):
+        """Remove an installed user application."""
+        try:
+            result = self._get_application_manager().uninstall_application(app_id)
+        except ApplicationManagerError as error:
+            raise OSRuntimeError(str(error)) from error
+
+        if self.current_app == app_id:
+            self.go_home()
+
+        return result

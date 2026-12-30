@@ -6,7 +6,7 @@ class VirtualOS:
 
     def __init__(self):
         self.name = "Virtual OS"
-        self.version = "0.1.0"
+        self.version = "0.1.1"
         self.state = "created"
 
     def boot(self):

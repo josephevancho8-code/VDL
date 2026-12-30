@@ -1,6 +1,7 @@
 """VDL Studio: source editor, build console and device preview."""
 
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -11,13 +12,17 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from vdl.studio.project_manager import ProjectManager, ProjectManagerError
 from vdl.studio.recent_projects import RecentProjectsError, RecentProjectsStore
+from vdl.studio.artifacts import ArtifactManager, ArtifactManagerError
+from vdl.studio.package_builder import PackageBuilder
+from vdl.studio.terminal_window import TerminalWindow
 
 
 class StudioWindow:
-    def __init__(self, root, lifecycle_manager, device):
+    def __init__(self, root, lifecycle_manager, device, device_window=None):
         self.root = root
         self.manager = lifecycle_manager
         self.device = device
+        self.device_window = device_window
 
         self.vdl_root = Path(__file__).resolve().parents[2]
         self.os_root = self.vdl_root / "workspace" / "os"
@@ -37,12 +42,15 @@ class StudioWindow:
         self.current_file = None
         self.output_queue = queue.Queue()
         self.worker_running = False
+        self.terminal_window = None
+        self.diagnostic_entries = set()
+        self.activity_status = tk.StringVar(value="Idle")
 
         self.window = tk.Toplevel(root)
         self.window.title("VDL Studio")
         self.window.geometry("1150x760")
         self.window.minsize(850, 550)
-        self.window.configure(bg="#e9edf5")
+        self.window.configure(bg="#171c25")
 
         self.file_label = tk.StringVar(value="No file selected")
         self.active_project_label = tk.StringVar(
@@ -58,15 +66,16 @@ class StudioWindow:
         self._poll_output()
 
     def _build_interface(self):
-        toolbar = tk.Frame(self.window, bg="#e9edf5")
+        toolbar = tk.Frame(self.window, bg="#202938", highlightthickness=1,
+                           highlightbackground="#303c50")
         toolbar.pack(fill="x", padx=12, pady=10)
 
         tk.Label(
             toolbar,
             text="VDL STUDIO",
             font=("Arial", 16, "bold"),
-            bg="#e9edf5",
-            fg="#263653",
+            bg="#202938",
+            fg="#8ebcff",
         ).pack(side="left", padx=(4, 18))
 
         self._toolbar_button(toolbar, "NEW PROJECT", self.new_project)
@@ -74,15 +83,17 @@ class StudioWindow:
         self._toolbar_button(toolbar, "NEW FILE", self.new_file)
         self._toolbar_button(toolbar, "SAVE", self.save_file)
         self._toolbar_button(toolbar, "BUILD", self.run_build)
+        self._toolbar_button(toolbar, "BUILD PACKAGE", self.build_package)
         self._toolbar_button(toolbar, "RUN TESTS", self.run_tests)
         self._toolbar_button(toolbar, "REFRESH", self.refresh_files)
+        self._toolbar_button(toolbar, "OPEN TERMINAL WINDOW", self.open_terminal_window)
 
         tk.Label(
             self.window,
             textvariable=self.active_project_label,
             anchor="w",
-            bg="#e9edf5",
-            fg="#3978d4",
+            bg="#171c25",
+            fg="#8ebcff",
             font=("Arial", 9, "bold"),
         ).pack(fill="x", padx=16, pady=(0, 4))
 
@@ -90,8 +101,8 @@ class StudioWindow:
             self.window,
             textvariable=self.file_label,
             anchor="w",
-            bg="#e9edf5",
-            fg="#65738a",
+            bg="#171c25",
+            fg="#91a0b5",
             font=("Arial", 9),
         ).pack(fill="x", padx=16, pady=(0, 6))
 
@@ -116,9 +127,9 @@ class StudioWindow:
         )
         workspace.add(main, minsize=250, stretch="always")
 
-        explorer = tk.Frame(main, bg="#f8f9fc", width=190)
-        editor_panel = tk.Frame(main, bg="#ffffff")
-        preview = tk.Frame(main, bg="#f8f9fc", width=230)
+        explorer = tk.Frame(main, bg="#202938", width=190)
+        editor_panel = tk.Frame(main, bg="#1b2330")
+        preview = tk.Frame(main, bg="#202938", width=230)
 
         main.add(explorer, minsize=140, width=190)
         main.add(editor_panel, minsize=300)
@@ -127,7 +138,7 @@ class StudioWindow:
         # Make the complete left sidebar vertically scrollable.
         explorer_canvas = tk.Canvas(
             explorer,
-            bg="#f8f9fc",
+            bg="#202938",
             highlightthickness=0,
             borderwidth=0,
         )
@@ -145,7 +156,7 @@ class StudioWindow:
 
         explorer_content = tk.Frame(
             explorer_canvas,
-            bg="#f8f9fc",
+            bg="#202938",
         )
         explorer_window = explorer_canvas.create_window(
             (0, 0),
@@ -207,16 +218,16 @@ class StudioWindow:
             explorer_content,
             text="RECENT PROJECTS",
             font=("Arial", 9, "bold"),
-            bg="#f8f9fc",
-            fg="#65738a",
+            bg="#202938",
+            fg="#91a0b5",
         ).pack(anchor="w", padx=10, pady=(8, 4))
 
         self.recent_project_list = tk.Listbox(
             explorer_content,
             height=5,
             font=("Arial", 9),
-            bg="#f8f9fc",
-            fg="#263653",
+            bg="#202938",
+            fg="#dce6f5",
             selectbackground="#dce6f7",
             selectforeground="#263653",
             relief="flat",
@@ -235,16 +246,16 @@ class StudioWindow:
             explorer_content,
             text="SOURCE EXPLORER",
             font=("Arial", 9, "bold"),
-            bg="#f8f9fc",
-            fg="#65738a",
+            bg="#202938",
+            fg="#91a0b5",
         ).pack(anchor="w", padx=10, pady=10)
 
         self.file_list = tk.Listbox(
             explorer_content,
             height=12,
             font=("Arial", 10),
-            bg="#f8f9fc",
-            fg="#263653",
+            bg="#202938",
+            fg="#dce6f5",
             selectbackground="#dce6f7",
             selectforeground="#263653",
             relief="flat",
@@ -258,11 +269,75 @@ class StudioWindow:
         self.file_list.bind("<<ListboxSelect>>", self.open_selected_file)
 
         tk.Label(
+            explorer_content,
+            text="BUILD ARTIFACTS",
+            font=("Arial", 9, "bold"),
+            bg="#202938",
+            fg="#91a0b5",
+        ).pack(anchor="w", padx=10, pady=(14, 5))
+
+        self.artifact_list = tk.Listbox(
+            explorer_content,
+            height=5,
+            font=("Arial", 9),
+            bg="#202938",
+            fg="#dce6f5",
+            selectbackground="#dce6f7",
+            selectforeground="#263653",
+            relief="flat",
+            activestyle="none",
+        )
+        self.artifact_list.pack(
+            fill="x",
+            padx=6,
+            pady=4,
+        )
+        self.artifact_list.bind(
+            "<<ListboxSelect>>",
+            self.show_selected_artifact,
+        )
+
+        self.artifact_details = tk.StringVar(
+            value="No build artifacts yet."
+        )
+        tk.Label(
+            explorer_content,
+            textvariable=self.artifact_details,
+            justify="left",
+            wraplength=205,
+            font=("Arial", 8),
+            bg="#202938",
+            fg="#91a0b5",
+        ).pack(anchor="w", padx=10, pady=(4, 6))
+
+        tk.Button(
+            explorer_content,
+            text="REFRESH ARTIFACTS",
+            command=self.refresh_artifacts,
+            font=("Arial", 8, "bold"),
+            bg="#e2e9f4",
+            fg="#dce6f5",
+            relief="flat",
+            cursor="hand2",
+        ).pack(anchor="w", padx=7, pady=(0, 5))
+
+        tk.Button(
+            explorer_content,
+            text="LOAD INTO SIMULATOR",
+            command=self.load_selected_artifact,
+            font=("Arial", 8, "bold"),
+            bg="#dce8fa",
+            fg="#244d82",
+            relief="flat",
+            cursor="hand2",
+        ).pack(anchor="w", padx=7, pady=(0, 10))
+
+        tk.Label(
             editor_panel,
             text="CODE EDITOR",
             font=("Arial", 9, "bold"),
-            bg="#ffffff",
-            fg="#65738a",
+            bg="#1b2330",
+            fg="#91a0b5",
         ).pack(anchor="w", padx=10, pady=10)
 
         self.editor = tk.Text(
@@ -270,14 +345,15 @@ class StudioWindow:
             wrap="none",
             undo=True,
             font=("DejaVu Sans Mono", 10),
-            bg="#ffffff",
-            fg="#263653",
+            bg="#1b2330",
+            fg="#dce6f5",
             insertbackground="#263653",
             padx=10,
             pady=10,
             relief="flat",
         )
         self.editor.pack(fill="both", expand=True, padx=5, pady=5)
+        self._bind_text_context_menu(self.editor, editable=True)
 
         editor_scroll = ttk.Scrollbar(
             editor_panel,
@@ -290,7 +366,7 @@ class StudioWindow:
         # Make the complete right preview panel vertically scrollable.
         preview_canvas = tk.Canvas(
             preview,
-            bg="#f8f9fc",
+            bg="#202938",
             highlightthickness=0,
             borderwidth=0,
         )
@@ -308,7 +384,7 @@ class StudioWindow:
 
         preview_content = tk.Frame(
             preview_canvas,
-            bg="#f8f9fc",
+            bg="#202938",
         )
         preview_window = preview_canvas.create_window(
             (0, 0),
@@ -334,15 +410,15 @@ class StudioWindow:
             preview_content,
             text="DEVICE PREVIEW",
             font=("Arial", 9, "bold"),
-            bg="#f8f9fc",
-            fg="#65738a",
+            bg="#202938",
+            fg="#91a0b5",
         ).pack(anchor="w", padx=12, pady=12)
 
         self.preview_canvas = tk.Canvas(
             preview_content,
             width=190,
             height=300,
-            bg="#dfe5ef",
+            bg="#111923",
             highlightthickness=0,
         )
         self.preview_canvas.pack(padx=10, pady=8)
@@ -351,7 +427,7 @@ class StudioWindow:
             preview_content,
             textvariable=self.preview_status,
             font=("Arial", 11, "bold"),
-            bg="#f8f9fc",
+            bg="#202938",
             fg="#398d70",
         ).pack(anchor="w", padx=12, pady=(10, 4))
 
@@ -360,8 +436,8 @@ class StudioWindow:
             textvariable=self.preview_specs,
             justify="left",
             font=("Arial", 9),
-            bg="#f8f9fc",
-            fg="#65738a",
+            bg="#202938",
+            fg="#91a0b5",
         ).pack(anchor="w", padx=12)
 
         tk.Label(
@@ -371,7 +447,7 @@ class StudioWindow:
             wraplength=195,
             justify="left",
             font=("Arial", 8),
-            bg="#f8f9fc",
+            bg="#202938",
             fg="#8490a4",
         ).pack(anchor="w", padx=12, pady=12)
 
@@ -383,6 +459,24 @@ class StudioWindow:
             height=190,
             stretch="never",
         )
+
+        activity_bar = tk.Frame(console_frame, bg="#202631")
+        activity_bar.pack(fill="x", padx=10, pady=(7, 3))
+
+        tk.Label(
+            activity_bar,
+            textvariable=self.activity_status,
+            font=("Arial", 9, "bold"),
+            bg="#202631",
+            fg="#dce6f7",
+        ).pack(side="left")
+
+        self.activity_progress = ttk.Progressbar(
+            activity_bar,
+            mode="indeterminate",
+            length=130,
+        )
+        self.activity_progress.pack(side="right", padx=5)
 
         self.tool_notebook = ttk.Notebook(console_frame)
         self.tool_notebook.pack(fill="both", expand=True)
@@ -400,61 +494,94 @@ class StudioWindow:
             "Test Results",
         )
 
-        terminal_tab = tk.Frame(
+        self.diagnostics_tab, self.diagnostics_output = self._create_output_tab(
             self.tool_notebook,
-            bg="#202631",
+            "Diagnostics",
         )
+
+        terminal_tab = tk.Frame(self.tool_notebook, bg="#202631")
+        self.terminal_tab = terminal_tab
         self.tool_notebook.add(terminal_tab, text="Terminal")
-
+        tk.Label(
+            terminal_tab, text="VDL CONTROLLED TERMINAL",
+            bg="#202631", fg="#e6edf5", font=("Arial", 10, "bold")
+        ).pack(anchor="w", padx=12, pady=(10, 2))
         tk.Label(
             terminal_tab,
-            text="VDL CONTROLLED TERMINAL",
-            font=("Arial", 10, "bold"),
-            bg="#202631",
-            fg="#dce6f7",
-        ).pack(anchor="w", padx=14, pady=(16, 6))
+            text="Project-scoped commands only. No unrestricted host shell.",
+            bg="#202631", fg="#9aa8b8", font=("Arial", 9)
+        ).pack(anchor="w", padx=12, pady=(0, 8))
 
+        terminal_output_frame = tk.Frame(terminal_tab, bg="#202631")
+        terminal_output_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        terminal_scroll = tk.Scrollbar(terminal_output_frame)
+        terminal_scroll.pack(side="right", fill="y")
+        self.terminal_output = tk.Text(
+            terminal_output_frame, bg="#111820", fg="#d8e2ed",
+            insertbackground="#ffffff", relief="flat", wrap="word",
+            font=("Courier New", 9), yscrollcommand=terminal_scroll.set,
+            state="disabled"
+        )
+        self.terminal_output.pack(side="left", fill="both", expand=True)
+        terminal_scroll.config(command=self.terminal_output.yview)
+        self._bind_text_context_menu(self.terminal_output, editable=False)
+
+        terminal_prompt = tk.Frame(terminal_tab, bg="#202631")
+        terminal_prompt.pack(fill="x", padx=10, pady=(0, 10))
         tk.Label(
-            terminal_tab,
-            text=(
-                "The integrated terminal is planned. Commands will run "
-                "inside a controlled project environment, not through "
-                "unrestricted access to your host computer."
-            ),
-            wraplength=650,
-            justify="left",
-            font=("Arial", 9),
-            bg="#202631",
-            fg="#aebbd0",
-        ).pack(anchor="w", padx=14, pady=4)
+            terminal_prompt, text="VDL >", bg="#202631", fg="#7fc8ff",
+            font=("Courier New", 10, "bold")
+        ).pack(side="left", padx=(0, 8))
+        self.terminal_input = tk.Entry(
+            terminal_prompt, bg="#111820", fg="#e6edf5",
+            insertbackground="#ffffff", relief="flat",
+            font=("Courier New", 10)
+        )
+        self.terminal_input.pack(side="left", fill="x", expand=True, ipady=7)
+        self.terminal_input.configure(
+            state="normal",
+            takefocus=True,
+            insertwidth=2,
+        )
+        self._bind_entry_context_menu(self.terminal_input)
+        self.terminal_input.bind(
+            "<Button-1>",
+            lambda event: self._activate_terminal_input(),
+            add="+",
+        )
+        self.terminal_input.bind("<Return>", self._execute_terminal_command)
+        self.terminal_input.bind("<Up>", self._terminal_history_up)
+        self.terminal_input.bind("<Down>", self._terminal_history_down)
+        self.terminal_input.bind("<FocusIn>", self._debug_terminal_input_event, add="+")
+        self.terminal_input.bind("<FocusOut>", self._debug_terminal_input_event, add="+")
+        self.terminal_input.bind("<KeyPress>", self._debug_terminal_input_event, add="+")
+        tk.Button(
+            terminal_prompt, text="RUN",
+            command=self._execute_terminal_command,
+            bg="#315f86", fg="white", relief="flat", padx=14
+        ).pack(side="left", padx=(8, 0))
 
-        diagnostics_tab = tk.Frame(
-            self.tool_notebook,
-            bg="#202631",
+        from vdl.studio.terminal import ControlledTerminal
+        self.terminal_session = ControlledTerminal(
+            self.project_root,
+            build_callback=self._terminal_build,
+            test_callback=self._terminal_test,
+            open_callback=self._terminal_open,
+            save_callback=self._terminal_save,
+            refresh_callback=self._terminal_refresh,
+            run_callback=self._terminal_run_tool,
         )
-        self.tool_notebook.add(diagnostics_tab, text="Diagnostics")
-
-        self.diagnostics_output = tk.Text(
-            diagnostics_tab,
-            wrap="word",
-            state="disabled",
-            font=("DejaVu Sans Mono", 9),
-            bg="#202631",
-            fg="#dce6f7",
-            relief="flat",
-            padx=10,
-            pady=8,
+        self.terminal_session.set_repository_root(self.vdl_root)
+        self._terminal_write(
+            "VDL Studio controlled terminal ready. "
+            "Type 'help' to see available commands.\n"
         )
-        self.diagnostics_output.pack(
-            fill="both",
-            expand=True,
-        )
-        self._append_output(
-            self.diagnostics_output,
-            "Project diagnostics will appear here as VDL tools are integrated.",
-        )
-
         self.active_output_widget = self.build_output
+        self.tool_notebook.bind(
+            "<<NotebookTabChanged>>",
+            self._focus_terminal_on_tab,
+            add="+",
+        )
 
     def _toolbar_button(self, parent, label, command):
         tk.Button(
@@ -498,14 +625,103 @@ class StudioWindow:
         scrollbar.pack(side="right", fill="y")
         output.configure(yscrollcommand=scrollbar.set)
         output.pack(side="left", fill="both", expand=True)
+        self._bind_text_context_menu(output, editable=False)
 
         return frame, output
+
+    def _bind_text_context_menu(self, widget, editable=False):
+        """Add standard keyboard shortcuts and a safe text context menu."""
+        widget.bind(
+            "<Control-a>",
+            lambda event: self._select_all_text(event.widget),
+        )
+        widget.bind(
+            "<Control-A>",
+            lambda event: self._select_all_text(event.widget),
+        )
+
+        menu = tk.Menu(widget, tearoff=0)
+
+        if editable:
+            menu.add_command(
+                label="Cut",
+                command=lambda: widget.event_generate("<<Cut>>"),
+            )
+
+        menu.add_command(
+            label="Copy",
+            command=lambda: widget.event_generate("<<Copy>>"),
+        )
+
+        if editable:
+            menu.add_command(
+                label="Paste",
+                command=lambda: widget.event_generate("<<Paste>>"),
+            )
+
+        menu.add_separator()
+        menu.add_command(
+            label="Select All",
+            command=lambda: self._select_all_text(widget),
+        )
+
+        def show_menu(event):
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+            return "break"
+
+        widget.bind("<Button-3>", show_menu)
+        widget.bind("<Button-2>", show_menu)
+
+    @staticmethod
+    def _select_all_text(widget):
+        """Select all text without changing a read-only widget's state."""
+        widget.tag_add("sel", "1.0", "end-1c")
+        widget.mark_set("insert", "1.0")
+        widget.see("insert")
+        return "break"
 
     def _append_output(self, widget, message):
         widget.configure(state="normal")
         widget.insert("end", message + "\\n")
         widget.see("end")
         widget.configure(state="disabled")
+
+    def _collect_diagnostics(self, message):
+        for line in message.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+
+            is_diagnostic = bool(
+                re.search(
+                    r"\\b(error|warning|syntaxerror|traceback)\\b",
+                    stripped,
+                    re.IGNORECASE,
+                )
+            )
+
+            is_source_location = bool(
+                re.search(
+                    r'File "([^"]+)", line \\d+',
+                    stripped,
+                )
+                or re.search(
+                    r":\\d+(?::\\d+)?:\\s*(error|warning):",
+                    stripped,
+                    re.IGNORECASE,
+                )
+            )
+
+            if is_diagnostic or is_source_location:
+                if stripped not in self.diagnostic_entries:
+                    self.diagnostic_entries.add(stripped)
+                    self._append_output(
+                        self.diagnostics_output,
+                        stripped,
+                    )
 
     def _log(self, message):
         self.console.configure(state="normal")
@@ -601,7 +817,7 @@ class StudioWindow:
         dialog.title("Choose Project Language")
         dialog.transient(self.window)
         dialog.resizable(False, False)
-        dialog.configure(bg="#e9edf5")
+        dialog.configure(bg="#171c25")
 
         result = {"settings": None}
 
@@ -609,15 +825,15 @@ class StudioWindow:
             dialog,
             text="CHOOSE PROJECT TYPE",
             font=("Arial", 13, "bold"),
-            bg="#e9edf5",
-            fg="#263653",
+            bg="#171c25",
+            fg="#dce6f5",
         ).pack(padx=24, pady=(20, 8))
 
         tk.Label(
             dialog,
             text="Select the language or framework for your new project:",
             font=("Arial", 9),
-            bg="#e9edf5",
+            bg="#171c25",
             fg="#52617a",
         ).pack(padx=24, pady=(0, 12))
 
@@ -662,7 +878,7 @@ class StudioWindow:
         def cancel():
             dialog.destroy()
 
-        buttons = tk.Frame(dialog, bg="#e9edf5")
+        buttons = tk.Frame(dialog, bg="#171c25")
         buttons.pack(fill="x", padx=24, pady=(0, 18))
 
         ttk.Button(
@@ -787,6 +1003,7 @@ class StudioWindow:
             path for path in self.project_root.rglob("*")
             if path.is_file()
             and path.suffix in {".py", ".md", ".json", ".txt"}
+            and path.relative_to(self.project_root).parts[0] != "build"
             and "__pycache__" not in path.parts
             and not any(part.startswith(".") for part in path.parts)
         )
@@ -798,6 +1015,209 @@ class StudioWindow:
                 "end",
                 str(path.relative_to(self.project_root)),
             )
+
+        self.refresh_artifacts()
+
+    def refresh_artifacts(self):
+        """Refresh the active project's registered build artifacts."""
+        self.artifact_list.delete(0, "end")
+        self.artifacts = []
+
+        try:
+            manager = ArtifactManager(self.project_root)
+            self.artifacts = manager.list_artifacts()
+        except (ArtifactManagerError, OSError) as error:
+            self.artifact_details.set(
+                f"Could not load artifacts: {error}"
+            )
+            return
+
+        if not self.artifacts:
+            self.artifact_details.set(
+                "No build artifacts yet. Use BUILD PACKAGE to create one."
+            )
+            return
+
+        for artifact in self.artifacts:
+            name = artifact.get("name", "Unnamed artifact")
+            status = artifact.get("build_status", "unknown")
+            self.artifact_list.insert(
+                "end",
+                f"{name}  [{status}]",
+            )
+
+        self.artifact_details.set(
+            f"{len(self.artifacts)} artifact(s) registered."
+        )
+
+    def show_selected_artifact(self, event=None):
+        """Show details for the selected build artifact."""
+        selection = self.artifact_list.curselection()
+
+        if not selection:
+            return
+
+        artifact = self.artifacts[selection[0]]
+        artifact_path = self.project_root / artifact["path"]
+
+        size = artifact.get("size_bytes", 0)
+        if size >= 1024 * 1024:
+            size_text = f"{size / (1024 * 1024):.2f} MB"
+        elif size >= 1024:
+            size_text = f"{size / 1024:.2f} KB"
+        else:
+            size_text = f"{size} bytes"
+
+        self.artifact_details.set(
+            f"Name: {artifact.get('name', 'Unknown')}\n"
+            f"Type: {artifact.get('type', 'Unknown')}\n"
+            f"Status: {artifact.get('build_status', 'Unknown')}\n"
+            f"Size: {size_text}\n"
+            f"Path: {artifact_path}"
+        )
+
+    def load_selected_artifact(self):
+        """Validate, transfer, and install an application package."""
+        if self.worker_running:
+            messagebox.showwarning(
+                "Operation in progress",
+                "Wait for the current build or test operation to finish.",
+                parent=self.window,
+            )
+            return
+
+        if self.device_window is None:
+            messagebox.showerror(
+                "Simulator unavailable",
+                "Studio was not connected to a simulator window.",
+                parent=self.window,
+            )
+            return
+
+        selection = self.artifact_list.curselection()
+        if not selection:
+            messagebox.showwarning(
+                "No artifact selected",
+                "Select an application package first.",
+                parent=self.window,
+            )
+            return
+
+        artifact = self.artifacts[selection[0]]
+        if (
+            artifact.get("type") != "application"
+            or not str(artifact.get("name", "")).lower().endswith(".vdlapp")
+        ):
+            messagebox.showerror(
+                "Unsupported artifact",
+                "Only .vdlapp application packages can be installed.",
+                parent=self.window,
+            )
+            return
+
+        try:
+            root = self.project_root.resolve()
+            package_path = (root / artifact["path"]).resolve()
+            package_path.relative_to(root)
+
+            if not package_path.is_file():
+                raise FileNotFoundError("Package file no longer exists.")
+
+            validation = PackageBuilder.validate_package(package_path)
+            if not validation.get("valid"):
+                raise ValueError("Package validation failed.")
+
+            package_bytes = package_path.read_bytes()
+            package_name = package_path.name
+            runtime = self.device_window.runtime
+
+            runtime.create_folder("Applications")
+
+            if any(
+                item["name"] == package_name
+                for item in runtime.list_files("Applications")
+            ):
+                raise FileExistsError(
+                    f"Applications/{package_name} already exists."
+                )
+
+        except Exception as error:
+            messagebox.showerror(
+                "Package validation failed",
+                str(error),
+                parent=self.window,
+            )
+            self._log(f"Installation rejected: {error}")
+            return
+
+        if not messagebox.askyesno(
+            "Install application",
+            f"Install {package_name} into the virtual device?",
+            parent=self.window,
+        ):
+            return
+
+        try:
+            application = runtime.install_application(package_bytes)
+
+            runtime.write_bytes(
+                f"Applications/{package_name}",
+                package_bytes,
+            )
+
+            if runtime.read_bytes(
+                f"Applications/{package_name}"
+            ) != package_bytes:
+                raise IOError("Stored package verification failed.")
+
+            app_name = (
+                application.get("name", package_name)
+                if isinstance(application, dict)
+                else package_name
+            )
+
+            self._append_output(
+                self.build_output,
+                "===== SIMULATOR INSTALLATION =====",
+            )
+            self._append_output(
+                self.build_output,
+                f"INSTALLATION PASSED: {app_name}",
+            )
+            self._append_output(
+                self.build_output,
+                f"Package: Applications/{package_name}",
+            )
+
+            self._log(f"Installed {app_name} into simulator.")
+
+            if runtime.current_app == "files":
+                self.device_window.files_current_path = "Applications"
+                self.device_window.files_scroll_offset = 0
+                self.device_window.files_search_query = ""
+                self.device_window.files_filter_mode = "all"
+                self.device_window.files_filter_extension = None
+
+            self.device_window._draw_device()
+
+            messagebox.showinfo(
+                "Application installed",
+                f"{app_name} was installed and registered successfully.",
+                parent=self.window,
+            )
+
+        except Exception as error:
+            self._append_output(
+                self.build_output,
+                f"INSTALLATION ERROR: {error}",
+            )
+            self._log(f"Installation error: {error}")
+            messagebox.showerror(
+                "Installation error",
+                str(error),
+                parent=self.window,
+            )
+
 
     def open_selected_file(self, event=None):
         selection = self.file_list.curselection()
@@ -891,12 +1311,19 @@ class StudioWindow:
 
         self.worker_running = True
 
-        if "TEST" in title.upper():
+        is_test = "TEST" in title.upper()
+
+        if is_test:
             self.active_output_widget = self.test_results
             self.tool_notebook.select(self.tests_tab)
+            activity = "Testing"
         else:
             self.active_output_widget = self.build_output
             self.tool_notebook.select(self.build_tab)
+            activity = "Building"
+
+        self.activity_status.set(activity)
+        self.activity_progress.start(12)
 
         self._append_output(self.active_output_widget, "")
         self._append_output(
@@ -921,16 +1348,18 @@ class StudioWindow:
                     self.output_queue.put(output.rstrip())
 
                 self.output_queue.put(
-                    f"{title} {'PASSED' if result.returncode == 0 else 'FAILED'} "
-                    f"(exit code {result.returncode})"
+                    ("finished", result.returncode, title)
                 )
 
             except subprocess.TimeoutExpired:
                 self.output_queue.put(f"{title} timed out.")
+                self.output_queue.put(("finished", -1, title))
+
             except OSError as error:
-                self.output_queue.put(f"{title} could not start: {error}")
-            finally:
-                self.output_queue.put("__VDL_TASK_FINISHED__")
+                self.output_queue.put(
+                    f"{title} could not start: {error}"
+                )
+                self.output_queue.put(("finished", -1, title))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -947,6 +1376,51 @@ class StudioWindow:
                 str(self.project_root),
             ],
         )
+
+    def build_package(self):
+        """Build and register a validated .vdlapp package."""
+        if self.worker_running:
+            self._log(
+                "A build or test operation is already running."
+            )
+            return
+
+        self.save_file_if_needed()
+
+        self.worker_running = True
+        self.active_output_widget = self.build_output
+        self.tool_notebook.select(self.build_tab)
+        self.activity_status.set("Packaging")
+        self.activity_progress.start(12)
+
+        self._append_output(self.build_output, "")
+        self._append_output(
+            self.build_output,
+            f"===== APPLICATION PACKAGE: {self.current_project.name} =====",
+        )
+        self._log(
+            f"Started application package build: "
+            f"{self.current_project.name}"
+        )
+
+        project_root = self.project_root
+
+        def worker():
+            try:
+                builder = PackageBuilder(project_root)
+                artifact = builder.build_package()
+                self.output_queue.put(
+                    ("package_finished", artifact)
+                )
+            except Exception as error:
+                self.output_queue.put(
+                    ("package_failed", str(error))
+                )
+
+        threading.Thread(
+            target=worker,
+            daemon=True,
+        ).start()
 
     def run_tests(self):
         self.save_file_if_needed()
@@ -967,18 +1441,381 @@ class StudioWindow:
         if self.current_file is not None:
             self.save_file()
 
+    def _bind_entry_context_menu(self, widget):
+        """Add clipboard controls to the Terminal input."""
+        menu = tk.Menu(widget, tearoff=0)
+        menu.add_command(label="Cut", command=lambda: widget.event_generate("<<Cut>>"))
+        menu.add_command(label="Copy", command=lambda: widget.event_generate("<<Copy>>"))
+        menu.add_command(label="Paste", command=lambda: widget.event_generate("<<Paste>>"))
+        menu.add_separator()
+        menu.add_command(label="Select All", command=lambda: (
+            widget.selection_range(0, "end"), widget.icursor("end")
+        ))
+        menu.add_separator()
+        menu.add_command(label="Cancel", command=menu.unpost)
+        menu.bind("<Escape>", lambda event: menu.unpost())
+
+        widget.bind("<Control-a>", lambda e: (
+            widget.selection_range(0, "end"), widget.icursor("end"), "break"
+        ))
+        widget.bind("<Control-A>", lambda e: (
+            widget.selection_range(0, "end"), widget.icursor("end"), "break"
+        ))
+
+        def show_menu(event):
+            widget.focus_set()
+            menu.tk_popup(event.x_root, event.y_root)
+            return "break"
+
+        widget.bind("<Button-3>", show_menu)
+        widget.bind("<Button-2>", show_menu)
+
+    def _debug_terminal_input_event(self, event):
+        """Temporary diagnostic for Terminal keyboard focus and event delivery."""
+        try:
+            focus = self.root.focus_get()
+            grab = self.root.grab_current()
+            print(
+                "[VDL INPUT DIAGNOSTIC]"
+                f" event={event.type}"
+                f" key={getattr(event, 'keysym', '')!r}"
+                f" focus={focus!r}"
+                f" grab={grab!r}"
+                f" state={self.terminal_input.cget('state')!r}"
+                f" mapped={self.terminal_input.winfo_ismapped()}"
+                f" viewable={self.terminal_input.winfo_viewable()}",
+                flush=True,
+            )
+        except tk.TclError as error:
+            print(f"[VDL INPUT DIAGNOSTIC] TclError: {error}", flush=True)
+
+    def open_terminal_window(self):
+        """Open or raise the standalone controlled terminal."""
+        try:
+            if (
+                self.terminal_window is not None
+                and self.terminal_window.window.winfo_exists()
+            ):
+                self.terminal_window.window.deiconify()
+                self.terminal_window.window.lift()
+                self.terminal_window.entry.focus_force()
+                return
+
+            self.terminal_window = TerminalWindow(self)
+
+        except tk.TclError as error:
+            messagebox.showerror(
+                "VDL Terminal",
+                f"Could not open terminal window: {error}",
+                parent=self.window,
+            )
+
+    def _activate_terminal_input(self):
+        try:
+            self.window.lift()
+            self.window.focus_force()
+            self.terminal_input.focus_force()
+        except tk.TclError:
+            pass
+
+    def _focus_terminal_on_tab(self, event=None):
+        try:
+            if self.tool_notebook.select() == str(self.terminal_tab):
+                self.window.after_idle(self.terminal_input.focus_force)
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _terminal_write(self, message):
+        self.terminal_output.configure(state="normal")
+        self.terminal_output.insert("end", str(message))
+        if not str(message).endswith("\\n"):
+            self.terminal_output.insert("end", "\\n")
+        self.terminal_output.see("end")
+        self.terminal_output.configure(state="disabled")
+
+    def _terminal_open(self, relative_path):
+        try:
+            target = self.terminal_session._resolve(relative_path)
+            if not target.is_file():
+                return "File not found."
+            content = target.read_text(encoding="utf-8")
+            self.current_file = target
+            relative = target.relative_to(self.vdl_root)
+            self.file_label.set(relative.as_posix())
+            self.editor.delete("1.0", "end")
+            self.editor.insert("1.0", content)
+            self._log("Opened from Terminal: " + target.name)
+            return "Opened in editor: " + relative.as_posix()
+        except (OSError, UnicodeError, ValueError) as error:
+            return "Open failed: " + str(error)
+
+    def _terminal_save(self):
+        if self.current_file is None:
+            return "No editor file is open. Use 'open <file>' first."
+        try:
+            target = Path(self.current_file).resolve()
+            try:
+                relative = target.relative_to(self.vdl_root.resolve())
+            except ValueError:
+                return "Save denied: file is outside the VDL repository."
+
+            target.write_text(self.editor.get("1.0", "end-1c"), encoding="utf-8")
+            self.refresh_files()
+            self._log("Saved from Terminal: " + target.name)
+            return "Saved: " + relative.as_posix()
+        except (OSError, UnicodeError, ValueError) as error:
+            return "Save failed: " + str(error)
+
+    def _terminal_refresh(self):
+        self.refresh_files()
+        self._log("Source Explorer refreshed.")
+        return "Source Explorer refreshed."
+
+    def _terminal_run_tool(self, command, cwd):
+        if self.worker_running:
+            return "A build, test, or tool operation is already running."
+
+        try:
+            cwd = Path(cwd).resolve()
+            cwd.relative_to(self.vdl_root.resolve())
+        except (ValueError, OSError):
+            return "Execution denied: working directory must remain inside VDL."
+
+        self.worker_running = True
+        self.active_output_widget = self.terminal_output
+        self.activity_status.set("Running tool")
+        self.activity_progress.start(12)
+        self._terminal_write("Starting: " + " ".join(command))
+
+        def worker():
+            process = None
+            try:
+                process = subprocess.Popen(
+                    command,
+                    cwd=str(cwd),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    shell=False,
+                )
+
+                def read_output():
+                    for line in process.stdout:
+                        self.output_queue.put(
+                            ("terminal_output", line.rstrip("\\r\\n"))
+                        )
+
+                reader = threading.Thread(target=read_output, daemon=True)
+                reader.start()
+
+                try:
+                    return_code = process.wait(timeout=180)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    return_code = process.wait()
+                    self.output_queue.put(
+                        ("terminal_output", "Process timed out after 180 seconds.")
+                    )
+
+                reader.join()
+                self.output_queue.put(
+                    ("terminal_finished", return_code, command[0])
+                )
+
+            except OSError as error:
+                self.output_queue.put(
+                    ("terminal_output", "Could not start tool: " + str(error))
+                )
+                self.output_queue.put(
+                    ("terminal_finished", -1, command[0])
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+        return "Tool started; output will appear below."
+
+    def _terminal_build(self):
+        if self.worker_running:
+            return "A build or test operation is already running."
+        self.active_output_widget = self.terminal_output
+        self.run_build()
+        return "Build started; output will appear here."
+
+    def _terminal_test(self):
+        if self.worker_running:
+            return "A build or test operation is already running."
+        self.active_output_widget = self.terminal_output
+        self.run_tests()
+        return "Test run started; output will appear here."
+
+    def _execute_terminal_command(self, event=None):
+        command = self.terminal_input.get().strip()
+        if not command:
+            return "break"
+        self.terminal_input.delete(0, "end")
+        self._terminal_write("VDL > " + command)
+        result = self.terminal_session.execute(command)
+        if result == "\\x00CLEAR":
+            self.terminal_output.configure(state="normal")
+            self.terminal_output.delete("1.0", "end")
+            self.terminal_output.configure(state="disabled")
+        elif result:
+            self._terminal_write(result)
+        self.terminal_input.focus_set()
+        return "break"
+
+    def _terminal_history_up(self, event=None):
+        history = self.terminal_session.history
+        if history:
+            self.terminal_session.history_index = max(
+                0, self.terminal_session.history_index - 1
+            )
+            self.terminal_input.delete(0, "end")
+            self.terminal_input.insert(
+                0, history[self.terminal_session.history_index]
+            )
+        return "break"
+
+    def _terminal_history_down(self, event=None):
+        history = self.terminal_session.history
+        if history:
+            self.terminal_session.history_index = min(
+                len(history), self.terminal_session.history_index + 1
+            )
+            self.terminal_input.delete(0, "end")
+            if self.terminal_session.history_index < len(history):
+                self.terminal_input.insert(
+                    0, history[self.terminal_session.history_index]
+                )
+        return "break"
+
     def _poll_output(self):
         try:
             while True:
                 message = self.output_queue.get_nowait()
 
-                if message == "__VDL_TASK_FINISHED__":
+                if (
+                    isinstance(message, tuple)
+                    and message[0] == "terminal_output"
+                ):
+                    line = message[1]
+                    self._terminal_write(line)
+
+                    if self.terminal_window is not None:
+                        try:
+                            if self.terminal_window.window.winfo_exists():
+                                self.terminal_window.write(line)
+                        except tk.TclError:
+                            pass
+
+                elif (
+                    isinstance(message, tuple)
+                    and message[0] == "terminal_finished"
+                ):
+                    _, return_code, tool = message
                     self.worker_running = False
+                    self.activity_progress.stop()
+
+                    if return_code == 0:
+                        status = "Passed"
+                        result = f"{tool} finished successfully."
+                    else:
+                        status = "Failed"
+                        result = f"{tool} exited with code {return_code}."
+
+                    self.activity_status.set(status)
+                    self._terminal_write(result)
+
+                    if self.terminal_window is not None:
+                        try:
+                            if self.terminal_window.window.winfo_exists():
+                                self.terminal_window.write(result)
+                        except tk.TclError:
+                            pass
+
+                elif (
+                    isinstance(message, tuple)
+                    and message[0] == "package_finished"
+                ):
+                    artifact = message[1]
+                    self.worker_running = False
+                    self.activity_progress.stop()
+                    self.activity_status.set("Passed")
+
+                    self._append_output(
+                        self.build_output,
+                        "PACKAGE BUILD PASSED",
+                    )
+                    self._append_output(
+                        self.build_output,
+                        f"Created: {artifact['name']}",
+                    )
+                    self._append_output(
+                        self.build_output,
+                        f"Project path: "
+                        f"{self.project_root / artifact['path']}",
+                    )
+                    self._append_output(
+                        self.build_output,
+                        f"Size: {artifact['size_bytes']:,} bytes",
+                    )
+                    self._append_output(
+                        self.build_output,
+                        f"SHA-256: {artifact['sha256']}",
+                    )
+                    self._log(
+                        f"Package created: {artifact['name']}"
+                    )
+                    self.refresh_artifacts()
+
+                elif (
+                    isinstance(message, tuple)
+                    and message[0] == "package_failed"
+                ):
+                    error = message[1]
+                    self.worker_running = False
+                    self.activity_progress.stop()
+                    self.activity_status.set("Failed")
+
+                    self._append_output(
+                        self.build_output,
+                        f"PACKAGE BUILD FAILED: {error}",
+                    )
+                    self._log(
+                        f"Package build failed: {error}"
+                    )
+
+                elif (
+                    isinstance(message, tuple)
+                    and message[0] == "finished"
+                ):
+                    _, return_code, title = message
+
+                    self.worker_running = False
+                    self.activity_progress.stop()
+
+                    if return_code == 0:
+                        status = "Passed"
+                        result_text = f"{title} PASSED"
+                    else:
+                        status = "Failed"
+                        result_text = (
+                            f"{title} FAILED (exit code {return_code})"
+                        )
+
+                    self.activity_status.set(status)
+                    self._append_output(
+                        self.active_output_widget,
+                        result_text,
+                    )
+                    self._log(result_text)
+
                 else:
                     self._append_output(
                         self.active_output_widget,
                         message,
                     )
+                    self._collect_diagnostics(message)
 
         except queue.Empty:
             pass

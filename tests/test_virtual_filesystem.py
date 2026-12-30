@@ -44,6 +44,38 @@ class VirtualFilesystemTests(unittest.TestCase):
         content = self.filesystem.read_text("Documents/hello.txt")
         self.assertEqual(content, "Hello from VDL!")
 
+    def test_write_and_read_binary(self):
+        content = bytes([0, 1, 2, 127, 128, 255])
+
+        self.filesystem.write_bytes("Downloads/package.vdlapp", content)
+
+        self.assertEqual(
+            self.filesystem.read_bytes("Downloads/package.vdlapp"),
+            content,
+        )
+
+    def test_binary_write_rejects_text(self):
+        with self.assertRaises(TypeError):
+            self.filesystem.write_bytes("Downloads/package.vdlapp", "not bytes")
+
+    def test_binary_write_enforces_storage_limit(self):
+        filesystem = VirtualFilesystem(self.root / "binary-small", 1)
+
+        with self.assertRaises(StorageLimitError):
+            filesystem.write_bytes(
+                "large.vdlapp",
+                b"x" * (1024 * 1024 + 1),
+            )
+
+    def test_binary_write_replaces_existing_file_safely(self):
+        self.filesystem.write_bytes("Downloads/package.vdlapp", b"original")
+        self.filesystem.write_bytes("Downloads/package.vdlapp", b"updated")
+
+        self.assertEqual(
+            self.filesystem.read_bytes("Downloads/package.vdlapp"),
+            b"updated",
+        )
+
     def test_list_directory(self):
         self.filesystem.write_text("Documents/note.txt", "Test")
 

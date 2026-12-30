@@ -18,3 +18,15 @@ logs/
 
 # Local patch and recovery backups
 *.pre_*
+
+# Local backups and recovery snapshots
+*.backup*
+*.before*
+*.pre*
+
+# Local test workspaces (do not publish)
+/test/
+/test application/
+
+# Generated workspace build output
+workspace/**/build/

@@ -1,0 +1,128 @@
+VDL — VIRTUAL DEVICE LAB
+PROPRIETARY SOFTWARE LICENSE
+Copyright (c) 2026 Dovely Solutions.
+All rights reserved.
+
+1. OWNERSHIP
+
+VDL, including VDL Studio, the VDL Simulator, its underlying
+platform code, built-in system components, branding, and
+official distribution packages, is owned by Dovely Solutions
+unless otherwise identified as third-party material.
+
+This license does not transfer ownership of VDL to its users.
+
+2. PERMITTED USE
+
+Dovely Solutions grants individuals and organizations a
+worldwide, non-exclusive, royalty-free license to:
+
+- Download and install VDL.
+- Run and use VDL for personal, educational, and development
+  purposes.
+- Examine the publicly available source code.
+- Modify a local copy for personal or internal use.
+- Share unmodified copies of the original VDL source
+  distribution or installer free of charge.
+
+Copies shared under this permission must retain this license
+and applicable copyright notices.
+
+3. RESTRICTIONS
+
+Without prior written permission from Dovely Solutions,
+you may not:
+
+- Sell VDL Studio, the VDL Simulator, or the VDL platform
+  as a standalone product.
+- Charge a fee for access to or distribution of VDL itself.
+- Rebrand VDL or claim ownership of the VDL platform.
+- Distribute modified versions of the VDL platform.
+- Include VDL in a paid bundle or service where payment
+  provides access to VDL itself.
+- Use Dovely Solutions trademarks or branding in a way
+  that suggests official endorsement or ownership.
+
+These restrictions do not prohibit charging for independent
+services, support, or original user-created products, provided
+VDL itself is not being resold or used in violation of this
+license.
+
+4. USER-CREATED CONTENT
+
+Users retain sole ownership of their original creations made
+using VDL, including applications, virtual operating systems,
+projects, source code, designs, and original assets.
+
+Dovely Solutions does not claim ownership of user-created
+content merely because VDL was used to create it.
+
+Users may independently distribute, publish, license, and sell
+their original creations without owing Dovely Solutions a
+royalty or revenue share.
+
+This ownership provision does not override third-party
+licenses or rights applying to components incorporated into
+a user's creation.
+
+5. THIRD-PARTY SOFTWARE
+
+VDL may interact with or use separately installed development
+tools, SDKs, libraries, frameworks, and other third-party
+components.
+
+Such components remain subject to their respective licenses.
+This license does not grant rights to third-party software.
+
+6. CONTRIBUTIONS
+
+Submitting a contribution does not automatically transfer
+ownership of that contribution to Dovely Solutions.
+
+Contributions intended for inclusion in the official VDL
+distribution must be accompanied by an appropriate written
+contribution agreement or other explicit permission accepted
+by Dovely Solutions.
+
+7. NO WARRANTY
+
+VDL is provided "AS IS" and "AS AVAILABLE", without warranties
+of any kind, express or implied, to the maximum extent
+permitted by applicable law.
+
+Dovely Solutions does not guarantee uninterrupted operation,
+compatibility with every device, or suitability for a
+particular purpose.
+
+8. LIMITATION OF LIABILITY
+
+To the maximum extent permitted by applicable law, Dovely
+Solutions shall not be liable for indirect, incidental,
+special, consequential, or punitive damages arising from
+the use of or inability to use VDL.
+
+Nothing in this license excludes liability that cannot
+lawfully be excluded.
+
+9. TERMINATION
+
+Permission under this license terminates automatically if
+you materially violate its terms.
+
+Upon termination, you must stop using and distributing
+VDL copies covered by the terminated permission.
+
+10. PERMISSIONS AND CONTACT
+
+Any permission not expressly granted by this license is
+reserved by Dovely Solutions.
+
+For commercial licensing, redistribution permissions,
+partnerships, or other licensing inquiries, contact
+Dovely Solutions through its official channels.
+
+11. GOVERNING LAW
+
+This license is subject to applicable laws. Any governing
+law or jurisdiction provisions for commercial distribution
+may be established in a separate written agreement.

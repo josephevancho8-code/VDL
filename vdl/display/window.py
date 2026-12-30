@@ -6,6 +6,7 @@ from datetime import datetime
 from dataclasses import replace
 
 from vdl.monitor.system_monitor import SystemMonitor
+from vdl.display.layouts import get_form_factor_layout
 from vdl.studio.window import StudioWindow
 
 
@@ -298,7 +299,12 @@ class DeviceWindow:
         footer.pack(pady=(0, 12))
 
     def _open_studio(self):
-        StudioWindow(self.root, self.manager, self.device)
+        StudioWindow(
+            self.root,
+            self.manager,
+            self.device,
+            device_window=self,
+        )
 
     def _add_button(self, parent, label, command, color):
         button = tk.Button(
@@ -409,30 +415,36 @@ class DeviceWindow:
             return
 
         profile = self.device.profile
-
-        # Virtual screen dimensions follow the saved device profile.
-        screen_width = 312
-        screen_height = (
-            screen_width * profile.screen_height / profile.screen_width
+        self.form_factor_layout = get_form_factor_layout(
+            profile.device_type
         )
 
-        frame_width = 360
-        frame_height = screen_height + 104
+        # Virtual screen geometry follows the selected form factor.
+        layout = self.form_factor_layout
+
+        screen_width = layout.frame_width - (layout.screen_inset_x * 2)
+        screen_height = screen_width / layout.aspect_ratio
+
+        frame_width = layout.frame_width
+        frame_height = screen_height + layout.frame_padding
 
         scale = min(
             (width - 40) / frame_width,
             (height - 40) / frame_height,
         )
-
         scale = max(0.1, scale)
 
-        frame_width *= scale
-        frame_height *= scale
+        scaled_frame_width = frame_width * scale
+        scaled_frame_height = frame_height * scale
 
-        left = (width - frame_width) / 2
-        top = (height - frame_height) / 2
+        left = (width - scaled_frame_width) / 2
+        top = (height - scaled_frame_height) / 2
+
+        screen_left = layout.screen_inset_x
+        screen_top = layout.screen_inset_y
         self._device_layout = (
-            left, top, scale, screen_height
+            left, top, scale, screen_height,
+            screen_left, screen_top, screen_width,
         )
 
         def box(x, y, w, h):
@@ -447,23 +459,22 @@ class DeviceWindow:
         canvas.create_rectangle(
             left + 7 * scale,
             top + 9 * scale,
-            left + frame_width + 7 * scale,
-            top + frame_height + 9 * scale,
+            left + scaled_frame_width + 7 * scale,
+            top + scaled_frame_height + 9 * scale,
             fill="#cbd3e0",
             outline="",
         )
 
         canvas.create_rectangle(
-            *box(0, 0, 360, screen_height + 104),
+            *box(0, 0, layout.frame_width, frame_height),
             fill="#202631",
             outline="#111722",
             width=max(1, int(2 * scale)),
         )
 
-        # Screen surface.
-        screen_top = 48
+        # Screen surface follows the selected form factor.
         canvas.create_rectangle(
-            *box(24, screen_top, 312, screen_height),
+            *box(screen_left, screen_top, screen_width, screen_height),
             fill="#f4f7fc",
             outline="",
         )
@@ -474,32 +485,36 @@ class DeviceWindow:
                     canvas, box, scale, screen_height
                 )
             else:
-                self._draw_home_screen(
-                    canvas, box, scale, screen_height
-                )
+                if self.form_factor_layout.device_type == "phone":
+                    self._draw_home_screen(
+                        canvas, box, scale, screen_height
+                    )
+                else:
+                    self._draw_alternative_home_screen(
+                        canvas, box, scale, screen_height
+                    )
         elif self.device.state.value == "paused":
             self._draw_paused_screen(canvas, box, scale, screen_height)
         else:
             self._draw_stopped_screen(canvas, box, scale, screen_height)
 
-        # Top speaker and camera.
-        canvas.create_rectangle(
-            *box(145, 17, 70, 5),
-            fill="#080b10",
-            outline="",
-        )
-        canvas.create_oval(
-            *box(224, 15, 9, 9),
-            fill="#39475b",
-            outline="",
-        )
-
-        # Home indicator.
-        canvas.create_rectangle(
-            *box(145, screen_top + screen_height + 12, 70, 4),
-            fill="#8993a4",
-            outline="",
-        )
+        # Phone-only physical details.
+        if layout.device_type == "phone":
+            canvas.create_rectangle(
+                *box(145, 17, 70, 5),
+                fill="#080b10",
+                outline="",
+            )
+            canvas.create_oval(
+                *box(224, 15, 9, 9),
+                fill="#39475b",
+                outline="",
+            )
+            canvas.create_rectangle(
+                *box(145, screen_top + screen_height + 12, 70, 4),
+                fill="#8993a4",
+                outline="",
+            )
 
     def _draw_status_bar(self, canvas, box, scale):
         canvas.create_rectangle(
@@ -526,6 +541,16 @@ class DeviceWindow:
             font=("Arial", max(6, int(8 * scale))),
         )
 
+    def _home_app_grid_position(self, index, screen_height):
+        """Return consistent icon coordinates for the home-screen grid."""
+        column = index % 3
+        row = index // 3
+
+        icon_x = 52 + column * 104
+        icon_y = 48 + screen_height * 0.46 + row * 82
+
+        return icon_x, icon_y
+
     def _draw_home_screen(self, canvas, box, scale, screen_height):
         """Draw the guest operating system home screen and its apps."""
         self._draw_status_bar(canvas, box, scale)
@@ -550,12 +575,11 @@ class DeviceWindow:
         )
 
         apps = self.runtime.get_available_apps()
-        icon_y = 48 + screen_height * 0.70
 
         for index, app in enumerate(apps):
-            icon_x = 38 + index * 68
-            if icon_x + 48 > 336:
-                break
+            icon_x, icon_y = self._home_app_grid_position(
+                index, screen_height
+            )
 
             canvas.create_rectangle(
                 *box(icon_x, icon_y, 48, 48),
@@ -573,9 +597,164 @@ class DeviceWindow:
             canvas.create_text(
                 *box(icon_x + 24, icon_y + 59, 0, 0)[:2],
                 text=app["name"],
+                width=96 * scale,
                 fill="#263653",
                 font=("Arial", max(6, int(8 * scale))),
             )
+
+    def _draw_alternative_home_screen(self, canvas, box, scale, screen_height):
+        """Draw a form-factor-specific home screen outside the phone layout."""
+        layout = self.form_factor_layout
+        device_type = layout.device_type
+        screen_width = layout.frame_width - (layout.screen_inset_x * 2)
+        screen_left = layout.screen_inset_x
+        screen_top = layout.screen_inset_y
+        screen_right = screen_left + screen_width
+
+        canvas.create_rectangle(
+            *box(screen_left, screen_top, screen_width, screen_height),
+            fill="#edf2f9",
+            outline="",
+        )
+
+        apps = self.runtime.get_available_apps()
+        screen = self.runtime.current_screen
+        title = screen.title if screen else self.runtime.manifest["display_name"]
+
+        if device_type == "tablet":
+            background = "#e9eff8"
+            columns = 4
+            tile_size = 58
+            tile_gap = 24
+            heading = "Tablet Home"
+        elif device_type in ("laptop", "workstation"):
+            background = "#dce6f3" if device_type == "laptop" else "#d8e0ec"
+            columns = 5 if device_type == "workstation" else 4
+            tile_size = 58
+            tile_gap = 28
+            heading = "Desktop Workspace"
+        elif device_type == "television":
+            background = "#151d2c"
+            columns = 3
+            tile_size = 76
+            tile_gap = 24
+            heading = "Entertainment"
+        else:
+            background = "#171d2b"
+            columns = 3
+            tile_size = 76
+            tile_gap = 24
+            heading = "Game Hub"
+
+        canvas.create_rectangle(
+            *box(screen_left, screen_top, screen_width, screen_height),
+            fill=background,
+            outline="",
+        )
+
+        dark = device_type in ("television", "console")
+        foreground = "#ffffff" if dark else "#263653"
+        secondary = "#c3ccda" if dark else "#65738a"
+
+        canvas.create_text(
+            *box(screen_left + 24, screen_top + 22, 0, 0)[:2],
+            text=heading,
+            anchor="nw",
+            fill=foreground,
+            font=("Arial", max(12, int(19 * scale)), "bold"),
+        )
+
+        canvas.create_text(
+            *box(screen_right - 18, screen_top + 25, 0, 0)[:2],
+            text=self.clock_text.get(),
+            anchor="ne",
+            fill=secondary,
+            font=("Arial", max(7, int(10 * scale))),
+        )
+
+        canvas.create_text(
+            *box(screen_left + 24, screen_top + 55, 0, 0)[:2],
+            text=title,
+            anchor="nw",
+            fill=secondary,
+            font=("Arial", max(8, int(11 * scale))),
+        )
+
+        available_width = screen_width - 48
+        total_width = columns * tile_size + (columns - 1) * tile_gap
+        start_x = screen_left + max(12, (available_width - total_width) / 2)
+        start_y = screen_top + 100
+
+        for index, app in enumerate(apps):
+            column = index % columns
+            row = index // columns
+            x = start_x + column * (tile_size + tile_gap)
+            y = start_y + row * (tile_size + 42)
+
+            tile_fill = "#34435c" if dark else "#d5e2f5"
+            accent = "#83b6ff" if dark else "#4977bd"
+
+            canvas.create_rectangle(
+                *box(x, y, tile_size, tile_size),
+                fill=tile_fill,
+                outline="",
+            )
+
+            canvas.create_text(
+                *box(x + tile_size / 2, y + tile_size / 2, 0, 0)[:2],
+                text=app["name"][:1].upper(),
+                fill=accent,
+                font=("Arial", max(14, int(22 * scale)), "bold"),
+            )
+
+            canvas.create_text(
+                *box(x + tile_size / 2, y + tile_size + 14, 0, 0)[:2],
+                text=app["name"],
+                fill=foreground,
+                font=("Arial", max(7, int(9 * scale))),
+            )
+
+        if device_type in ("laptop", "workstation"):
+            bar_height = 28
+            bar_y = screen_top + screen_height - bar_height
+            canvas.create_rectangle(
+                *box(screen_left, bar_y, screen_width, bar_height),
+                fill="#25334a",
+                outline="",
+            )
+            canvas.create_text(
+                *box(screen_left + 14, bar_y + 7, 0, 0)[:2],
+                text="VDL  |  Applications  |  Workspace",
+                anchor="nw",
+                fill="#ffffff",
+                font=("Arial", max(7, int(9 * scale))),
+            )
+
+
+    def _alternative_home_app_position(self, index, screen_height):
+        """Return the center-independent app tile origin for alternative layouts."""
+        layout = self.form_factor_layout
+        device_type = layout.device_type
+        screen_width = layout.frame_width - (layout.screen_inset_x * 2)
+        columns = 4 if device_type in ("tablet", "laptop") else (
+            5 if device_type == "workstation" else 3
+        )
+        tile_size = 58 if device_type in (
+            "tablet", "laptop", "workstation"
+        ) else 76
+        tile_gap = 28 if tile_size == 58 else 24
+        total_width = columns * tile_size + (columns - 1) * tile_gap
+        start_x = layout.screen_inset_x + max(
+            12, (screen_width - 48 - total_width) / 2
+        )
+        start_y = layout.screen_inset_y + 100
+        column = index % columns
+        row = index // columns
+        return (
+            start_x + column * (tile_size + tile_gap),
+            start_y + row * (tile_size + 42),
+            tile_size,
+        )
 
     def _draw_app_screen(self, canvas, box, scale, screen_height):
         """Draw the currently open guest application."""
@@ -586,15 +765,25 @@ class DeviceWindow:
             return
 
         if self.runtime.current_app == "settings":
-            self._draw_settings_screen(
-                canvas, box, scale, screen_height
-            )
+            if self.form_factor_layout.device_type == "phone":
+                self._draw_settings_screen(
+                    canvas, box, scale, screen_height
+                )
+            else:
+                self._draw_alternative_settings_screen(
+                    canvas, box, scale, screen_height
+                )
             return
 
         if self.runtime.current_app == "files":
-            self._draw_files_screen(
-                canvas, box, scale, screen_height
-            )
+            if self.form_factor_layout.device_type == "phone":
+                self._draw_files_screen(
+                    canvas, box, scale, screen_height
+                )
+            else:
+                self._draw_alternative_files_screen(
+                    canvas, box, scale, screen_height
+                )
             return
 
         canvas.create_text(
@@ -614,6 +803,441 @@ class DeviceWindow:
         )
 
         self._draw_home_button(canvas, box, scale, screen_height)
+
+    def _draw_alternative_files_screen(
+        self, canvas, box, scale, screen_height
+    ):
+        """Draw Files with a compact layout for non-phone devices."""
+        (
+            _left, _top, _scale, _height,
+            screen_left, screen_top, screen_width,
+        ) = self._device_layout
+
+        x0 = screen_left
+        width = screen_width
+        pad = 8
+        gap = 5
+
+        def button(x, y, w, h, label, danger=False):
+            canvas.create_rectangle(
+                *box(x, y, w, h),
+                fill="#f7e9eb" if danger else "#e8eef8",
+                outline="#c98d96" if danger else "#cbd6e8",
+            )
+            canvas.create_text(
+                *box(x + w / 2, y + h / 2, 0, 0)[:2],
+                text=label,
+                fill="#a34e58" if danger else "#29466f",
+                font=("Arial", max(6, int(7 * scale)), "bold"),
+            )
+
+        canvas.create_text(
+            *box(x0 + pad, screen_top + 25, 0, 0)[:2],
+            text="Files",
+            anchor="w",
+            fill="#263653",
+            font=("Arial", max(13, int(18 * scale)), "bold"),
+        )
+
+        path_label = self.files_current_path or "/"
+        max_path = max(18, int(width / 8))
+        if len(path_label) > max_path:
+            path_label = "..." + path_label[-(max_path - 3):]
+
+        canvas.create_text(
+            *box(x0 + pad, screen_top + 45, 0, 0)[:2],
+            text=path_label,
+            anchor="w",
+            fill="#65738a",
+            font=("Arial", max(6, int(8 * scale))),
+        )
+
+        # Navigation and creation row.
+        row_y = screen_top + 56
+        usable = width - 2 * pad - 2 * gap
+        up_w = usable * 0.18
+        other_w = (usable - up_w) / 2
+
+        button(x0 + pad, row_y, up_w, 25, "UP")
+        folder_x = x0 + pad + up_w + gap
+        button(folder_x, row_y, other_w, 25, "NEW FOLDER")
+        file_x = folder_x + other_w + gap
+        button(file_x, row_y, other_w, 25, "NEW FILE")
+
+        # Clipboard and selection row.
+        row_y = screen_top + 85
+        control_w = (usable - 2 * gap) / 3
+
+        if self.files_selection_mode:
+            labels = [
+                ("COPY", self._files_queue_selection),
+                ("CUT", self._files_queue_selection),
+                ("DELETE", self._files_delete_selection),
+                ("CANCEL", None),
+            ]
+            item_w = (usable - 3 * gap) / 4
+            for index, (label, _action) in enumerate(labels):
+                button(
+                    x0 + pad + index * (item_w + gap),
+                    row_y, item_w, 24, label,
+                    danger=(label == "DELETE"),
+                )
+        else:
+            labels = ["PASTE", "CLEAR", "SELECT"]
+            for index, label in enumerate(labels):
+                button(
+                    x0 + pad + index * (control_w + gap),
+                    row_y, control_w, 24, label,
+                    danger=(label == "CLEAR"),
+                )
+
+        # Search and filter row.
+        row_y = screen_top + 114
+        search_w = usable * 0.58
+        clear_w = max(25, usable * 0.08)
+        filter_w = usable - search_w - clear_w - 2 * gap
+
+        search_label = (
+            "SEARCH: " + self.files_search_query[:14]
+            if self.files_search_query else "SEARCH FILES"
+        )
+        button(x0 + pad, row_y, search_w, 24, search_label)
+        clear_x = x0 + pad + search_w + gap
+        button(clear_x, row_y, clear_w, 24, "X", danger=True)
+        filter_x = clear_x + clear_w + gap
+        button(
+            filter_x, row_y, filter_w, 24,
+            self._files_filter_label(),
+        )
+
+        # Storage summary.
+        try:
+            storage = self.runtime.get_storage_information()
+            used_mb = storage["used_bytes"] / (1024 * 1024)
+            capacity_mb = storage["capacity_bytes"] / (1024 * 1024)
+            percent = storage["usage_percent"]
+            storage_text = (
+                f"{used_mb:.0f} / {capacity_mb:.0f} MB used "
+                f"({percent:.0f}%)"
+            )
+        except Exception:
+            storage_text = "Storage information unavailable"
+
+        list_start = screen_top + 166
+        canvas.create_text(
+            *box(x0 + pad, list_start - 10, 0, 0)[:2],
+            text=storage_text,
+            anchor="w",
+            fill="#65738a",
+            font=("Arial", max(5, int(7 * scale))),
+        )
+
+        home_y = screen_top + screen_height - 31
+        pager_y = home_y - 25
+        available_height = max(28, pager_y - list_start - 4)
+
+        entries = self._files_get_visible_entries()
+        visible_count = max(
+            1, min(4, int(available_height // 34))
+        )
+        row_height = max(
+            27, min(36, int(available_height / visible_count))
+        )
+
+        total_pages = max(
+            1, (len(entries) + visible_count - 1) // visible_count
+        )
+        current_page = min(
+            total_pages,
+            self.files_scroll_offset // visible_count + 1,
+        )
+
+        page_entries = entries[
+            self.files_scroll_offset:
+            self.files_scroll_offset + visible_count
+        ]
+
+        action_width = min(184, usable * 0.43)
+        action_start = x0 + width - pad - action_width
+        action_button_width = action_width / 4
+
+        if not entries:
+            canvas.create_text(
+                *box(x0 + width / 2, list_start + 20, 0, 0)[:2],
+                text="This folder is empty.",
+                fill="#8793a8",
+                font=("Arial", max(7, int(9 * scale))),
+            )
+
+        for index, entry in enumerate(page_entries):
+            row_y = list_start + index * row_height
+            child_path = self._files_child_path(entry["name"])
+            selected = child_path in self.files_selected_paths
+
+            canvas.create_rectangle(
+                *box(x0 + pad, row_y, usable, row_height - 3),
+                fill="#dce8fa" if selected else (
+                    "#f0f3f9" if index % 2 == 0 else "#f8f9fc"
+                ),
+                outline="#819bd2" if selected else "",
+            )
+
+            symbol = "▰" if entry["type"] == "folder" else "▤"
+            canvas.create_text(
+                *box(x0 + pad + 9, row_y + (row_height - 3) / 2, 0, 0)[:2],
+                text=symbol,
+                fill="#819bd2",
+                font=("Arial", max(8, int(10 * scale)), "bold"),
+            )
+
+            name = entry["name"]
+            max_chars = max(8, int((action_start - x0 - 38) / 7))
+            if len(name) > max_chars:
+                name = name[:max_chars - 3] + "..."
+
+            canvas.create_text(
+                *box(x0 + pad + 23, row_y + (row_height - 3) / 2, 0, 0)[:2],
+                text=name,
+                anchor="w",
+                fill="#263653",
+                font=("Arial", max(6, int(8 * scale))),
+            )
+
+            if entry["type"] in ("file", "folder"):
+                for action_index, label in enumerate(
+                    ("CUT", "COPY", "REN", "DEL")
+                ):
+                    bx = action_start + action_index * action_button_width
+                    button(
+                        bx, row_y + 3,
+                        action_button_width - 2, row_height - 9,
+                        label, danger=(label == "DEL"),
+                    )
+
+        if total_pages > 1:
+            pager_button_width = min(76, width * 0.27)
+            pager_button_height = 20
+            pager_gap = 8
+            pager_total_width = pager_button_width * 2 + pager_gap
+            pager_start_x = x0 + (width - pager_total_width) / 2
+
+            button(
+                pager_start_x, pager_y,
+                pager_button_width, pager_button_height,
+                "< PREV",
+            )
+            button(
+                pager_start_x + pager_button_width + pager_gap,
+                pager_y,
+                pager_button_width, pager_button_height,
+                "NEXT >",
+            )
+            canvas.create_text(
+                *box(x0 + width / 2, pager_y - 5, 0, 0)[:2],
+                text=f"{current_page}/{total_pages}",
+                fill="#526d9f",
+                font=("Arial", max(6, int(7 * scale)), "bold"),
+            )
+
+        button(
+            x0 + width * 0.35, home_y,
+            width * 0.30, 23, "HOME",
+        )
+
+    def _handle_alternative_files_tap(
+        self, x, y, screen_height
+    ):
+        """Handle Files actions using the non-phone layout."""
+        (
+            _left, _top, _scale, _height,
+            screen_left, screen_top, screen_width,
+        ) = self._device_layout
+
+        pad = 8
+        gap = 5
+        width = screen_width
+        usable = width - 2 * pad - 2 * gap
+
+        home_y = screen_top + screen_height - 31
+        if (
+            screen_left + width * 0.35 <= x
+            <= screen_left + width * 0.65
+            and home_y <= y <= home_y + 23
+        ):
+            self.runtime.go_home()
+            self._draw_device()
+            return
+
+        # Navigation and creation row.
+        row_y = screen_top + 56
+        up_w = usable * 0.18
+        other_w = (usable - up_w) / 2
+
+        if row_y <= y <= row_y + 25:
+            if screen_left + pad <= x <= screen_left + pad + up_w:
+                if self.files_current_path:
+                    parts = self.files_current_path.split("/")
+                    self.files_current_path = "/".join(parts[:-1])
+                    self.files_search_query = ""
+                    self.files_scroll_offset = 0
+                    self._draw_device()
+                return
+
+            folder_x = screen_left + pad + up_w + gap
+            if folder_x <= x <= folder_x + other_w:
+                self._files_create_folder()
+                return
+
+            file_x = folder_x + other_w + gap
+            if file_x <= x <= file_x + other_w:
+                self._files_create_file()
+                return
+
+        # Clipboard / selection row.
+        row_y = screen_top + 85
+        if row_y <= y <= row_y + 24:
+            if self.files_selection_mode:
+                item_w = (usable - 3 * gap) / 4
+                index = int(
+                    (x - (screen_left + pad)) // (item_w + gap)
+                )
+                if index == 0:
+                    self._files_queue_selection("copy")
+                elif index == 1:
+                    self._files_queue_selection("cut")
+                elif index == 2:
+                    self._files_delete_selection()
+                elif index == 3:
+                    self.files_selection_mode = False
+                    self.files_selected_paths.clear()
+                    self._draw_device()
+                return
+
+            item_w = (usable - 2 * gap) / 3
+            index = int(
+                (x - (screen_left + pad)) // (item_w + gap)
+            )
+            if index == 0:
+                self._files_paste()
+            elif index == 1:
+                self._files_clear_clipboard()
+            elif index == 2:
+                self._files_toggle_selection_mode()
+            return
+
+        # Search and filter row.
+        row_y = screen_top + 114
+        if row_y <= y <= row_y + 24:
+            search_w = usable * 0.58
+            clear_w = max(25, usable * 0.08)
+            if x <= screen_left + pad + search_w:
+                self._files_search()
+            elif x <= screen_left + pad + search_w + gap + clear_w:
+                self._files_clear_search()
+            else:
+                self._files_cycle_filter()
+            return
+
+        list_start = screen_top + 166
+        pager_y = home_y - 25
+        available_height = max(28, pager_y - list_start - 4)
+
+        entries = self._files_get_visible_entries()
+        visible_count = max(
+            1, min(4, int(available_height // 34))
+        )
+        row_height = max(
+            27, min(36, int(available_height / visible_count))
+        )
+        total_pages = max(
+            1, (len(entries) + visible_count - 1) // visible_count
+        )
+
+        if pager_y <= y <= pager_y + 20 and total_pages > 1:
+            pager_button_width = min(76, width * 0.27)
+            pager_gap = 8
+            pager_total_width = pager_button_width * 2 + pager_gap
+            pager_start_x = screen_left + (
+                width - pager_total_width
+            ) / 2
+
+            prev_start = pager_start_x
+            prev_end = prev_start + pager_button_width
+            next_start = prev_end + pager_gap
+            next_end = next_start + pager_button_width
+
+            if prev_start <= x <= prev_end:
+                self.files_scroll_offset = max(
+                    0, self.files_scroll_offset - visible_count
+                )
+                self._draw_device()
+                return
+
+            if next_start <= x <= next_end:
+                self.files_scroll_offset = min(
+                    (total_pages - 1) * visible_count,
+                    self.files_scroll_offset + visible_count,
+                )
+                self._draw_device()
+                return
+
+            return
+
+        row_index = int((y - list_start) // row_height)
+        if row_index < 0 or y < list_start:
+            return
+
+        entry_index = self.files_scroll_offset + row_index
+        if entry_index >= len(entries):
+            return
+
+        entry = entries[entry_index]
+        child_path = self._files_child_path(entry["name"])
+
+        if self.files_selection_mode:
+            self._files_toggle_selection(child_path)
+            return
+
+        action_width = min(184, usable * 0.43)
+        action_start = screen_left + width - pad - action_width
+
+        if x >= action_start and entry["type"] in ("file", "folder"):
+            action_width_each = action_width / 4
+            action_index = min(
+                3, int((x - action_start) // action_width_each)
+            )
+
+            if action_index == 0:
+                self._files_cut_entry(child_path)
+            elif action_index == 1:
+                self._files_copy_entry(child_path)
+            elif action_index == 2:
+                self._files_rename_entry(entry, child_path)
+            else:
+                if messagebox.askyesno(
+                    "Delete",
+                    f"Delete '{entry['name']}'?",
+                    parent=self.root,
+                ):
+                    try:
+                        self.runtime.delete_file(child_path)
+                        self._draw_device()
+                    except Exception as error:
+                        messagebox.showerror(
+                            "Delete failed", str(error), parent=self.root
+                        )
+            return
+
+        if entry["type"] == "folder":
+            self.files_current_path = child_path
+            self.files_search_query = ""
+            self.files_scroll_offset = 0
+            self._draw_device()
+        elif entry["type"] == "file":
+            if child_path.lower().endswith(".vdlapp"):
+                self._open_application_package(child_path)
+            else:
+                self._open_files_editor(child_path)
 
     def _draw_files_screen(self, canvas, box, scale, screen_height):
         """Draw the guest OS Files application."""
@@ -1133,6 +1757,41 @@ class DeviceWindow:
         self._open_files_editor(file_path)
         self._draw_device()
 
+    def _open_application_package(self, file_path):
+        """Install a validated VDL application package from virtual storage."""
+        if not messagebox.askyesno(
+            "Install application",
+            f"Install the application package '{file_path}'?",
+            parent=self.root,
+        ):
+            return
+
+        try:
+            package_data = self.runtime.read_bytes(file_path)
+            application = self.runtime.install_application(package_data)
+
+            app_name = (
+                application.get("name", "Application")
+                if isinstance(application, dict)
+                else "Application"
+            )
+
+            messagebox.showinfo(
+                "Application installed",
+                f"{app_name} was installed successfully. "
+                "It is now registered with the virtual device.",
+                parent=self.root,
+            )
+
+            self._draw_device()
+
+        except Exception as error:
+            messagebox.showerror(
+                "Installation failed",
+                str(error),
+                parent=self.root,
+            )
+
     def _open_files_editor(self, file_path):
         """Open a text editor with a prominent save toolbar."""
         content = self.runtime.read_file(file_path)
@@ -1565,7 +2224,132 @@ class DeviceWindow:
             self.files_scroll_offset = 0
             self._draw_device()
         elif entry["type"] == "file":
-            self._open_files_editor(child_path)
+            if child_path.lower().endswith(".vdlapp"):
+                self._open_application_package(child_path)
+            else:
+                self._open_files_editor(child_path)
+
+    def _draw_alternative_settings_screen(
+        self, canvas, box, scale, screen_height
+    ):
+        """Draw Settings using the active non-phone screen dimensions."""
+        layout = self.form_factor_layout
+        left = layout.screen_inset_x
+        top = layout.screen_inset_y
+        width = layout.frame_width - 2 * left
+        right = left + width
+
+        foreground = "#263653"
+        muted = "#718096"
+        panel = "#eaf0f9"
+
+        canvas.create_text(
+            *box(left + 18, top + 20, 0, 0)[:2],
+            text="Settings",
+            anchor="nw",
+            fill=foreground,
+            font=("Arial", max(12, int(19 * scale)), "bold"),
+        )
+
+        # Identity cards.
+        identity_y = top + 52
+        identity_gap = 10
+        identity_width = (width - 36 - identity_gap) / 2
+
+        for index, (label, value) in enumerate((
+            ("DEVICE NAME", self.device.profile.name),
+            ("DEVICE TYPE • TAP TO CHANGE",
+             self.device.profile.device_type.title()),
+        )):
+            card_x = left + 18 + index * (identity_width + identity_gap)
+            canvas.create_rectangle(
+                *box(card_x, identity_y, identity_width, 43),
+                fill=panel, outline="",
+            )
+            canvas.create_text(
+                *box(card_x + 9, identity_y + 7, 0, 0)[:2],
+                text=label, anchor="nw", fill=muted,
+                font=("Arial", max(6, int(7 * scale)), "bold"),
+            )
+            canvas.create_text(
+                *box(card_x + 9, identity_y + 25, 0, 0)[:2],
+                text=value, anchor="nw", fill=foreground,
+                font=("Arial", max(7, int(9 * scale)), "bold"),
+            )
+
+        profile = self.device.profile
+        rows = (
+            ("DISPLAY", f"{profile.screen_width} × {profile.screen_height}", "display"),
+            ("MEMORY", f"{profile.ram_mb} MB", "ram_mb"),
+            ("PROCESSOR", f"{profile.cpu_cores} cores", "cpu_cores"),
+            ("STORAGE", f"{profile.storage_mb} MB", "storage_mb"),
+        )
+
+        grid_y = identity_y + 55
+        grid_gap_x = 10
+        grid_gap_y = 8
+        card_width = (width - 36 - grid_gap_x) / 2
+        card_height = 48
+
+        for index, (label, value, setting_id) in enumerate(rows):
+            column = index % 2
+            row = index // 2
+            card_x = left + 18 + column * (card_width + grid_gap_x)
+            card_y = grid_y + row * (card_height + grid_gap_y)
+
+            canvas.create_rectangle(
+                *box(card_x, card_y, card_width, card_height),
+                fill=panel, outline="",
+            )
+            canvas.create_text(
+                *box(card_x + 9, card_y + 8, 0, 0)[:2],
+                text=label, anchor="nw", fill=muted,
+                font=("Arial", max(6, int(7 * scale)), "bold"),
+            )
+            canvas.create_text(
+                *box(card_x + 9, card_y + 28, 0, 0)[:2],
+                text=value, anchor="nw", fill=foreground,
+                font=("Arial", max(7, int(8 * scale)), "bold"),
+            )
+
+            button_size = 22
+            minus_x = card_x + card_width - 53
+            plus_x = card_x + card_width - 27
+            for button_x, symbol in (
+                (minus_x, "−"), (plus_x, "+")
+            ):
+                canvas.create_rectangle(
+                    *box(button_x, card_y + 13, button_size, button_size),
+                    fill="#d4e1f5", outline="",
+                )
+                canvas.create_text(
+                    *box(button_x + button_size / 2,
+                         card_y + 24, 0, 0)[:2],
+                    text=symbol, fill="#315f9f",
+                    font=("Arial", max(9, int(12 * scale)), "bold"),
+                )
+
+        # Three distinct bottom actions: Save, Reset and Home.
+        button_y = top + screen_height - 42
+        button_gap = 8
+        button_width = (width - 36 - 2 * button_gap) / 3
+        actions = (
+            ("SAVE", "#398d70"),
+            ("RESET", "#d49a36"),
+            ("HOME", "#3978d4"),
+        )
+        for index, (label, color) in enumerate(actions):
+            button_x = left + 18 + index * (button_width + button_gap)
+            canvas.create_rectangle(
+                *box(button_x, button_y, button_width, 30),
+                fill=color, outline="",
+            )
+            canvas.create_text(
+                *box(button_x + button_width / 2,
+                     button_y + 15, 0, 0)[:2],
+                text=label, fill="white",
+                font=("Arial", max(7, int(9 * scale)), "bold"),
+            )
 
     def _draw_settings_screen(self, canvas, box, scale, screen_height):
         """Display editable device identity and virtual hardware."""
@@ -1773,6 +2557,8 @@ class DeviceWindow:
             "tablet",
             "laptop",
             "workstation",
+            "television",
+            "console",
         )
 
         current = self.device.profile.device_type
@@ -1863,11 +2649,14 @@ class DeviceWindow:
         if self.device.state.value != "running":
             return
 
-        layout = getattr(self, "_device_layout", None)
-        if layout is None:
+        device_layout = getattr(self, "_device_layout", None)
+        if device_layout is None:
             return
 
-        left, top, scale, screen_height = layout
+        (
+            left, top, scale, screen_height,
+            screen_left, screen_top, screen_width,
+        ) = device_layout
 
         if scale <= 0:
             return
@@ -1875,33 +2664,114 @@ class DeviceWindow:
         x = (event.x - left) / scale
         y = (event.y - top) / scale
 
-        # Ignore taps outside the virtual screen.
-        if not (24 <= x <= 336 and 48 <= y <= 48 + screen_height):
+        if not (
+            screen_left <= x <= screen_left + screen_width
+            and screen_top <= y <= screen_top + screen_height
+        ):
             return
+
+        device_type = self.form_factor_layout.device_type
+        is_phone = device_type == "phone"
 
         try:
             if self.runtime.state.value == "app":
                 if self.runtime.current_app == "files":
-                    self._handle_files_tap(x, y, screen_height)
+                    if is_phone:
+                        self._handle_files_tap(x, y, screen_height)
+                    else:
+                        self._handle_alternative_files_tap(
+                            x, y, screen_height
+                        )
                     return
 
                 if self.runtime.current_app == "settings":
-                    # Device identity controls.
+                    if not is_phone:
+                        identity_y = screen_top + 52
+                        identity_width = (screen_width - 46) / 2
+
+                        if identity_y <= y <= identity_y + 43:
+                            if x <= screen_left + 18 + identity_width:
+                                self._rename_device()
+                            else:
+                                self._cycle_device_type()
+                            return
+
+                        grid_y = identity_y + 55
+                        card_width = (screen_width - 46) / 2
+                        card_height = 48
+                        setting_ids = (
+                            "display", "memory", "cpu", "storage"
+                        )
+                        setting_map = {
+                            "display": "display",
+                            "memory": "ram_mb",
+                            "cpu": "cpu_cores",
+                            "storage": "storage_mb",
+                        }
+
+                        for index, key in enumerate(setting_ids):
+                            column = index % 2
+                            row = index // 2
+                            card_x = screen_left + 18 + column * (
+                                card_width + 10
+                            )
+                            card_y = grid_y + row * (card_height + 8)
+
+                            if (
+                                card_y + 13 <= y <= card_y + 35
+                                and card_x + card_width - 53 <= x
+                                <= card_x + card_width - 5
+                            ):
+                                direction = (
+                                    -1 if x < card_x + card_width - 27
+                                    else 1
+                                )
+                                self._adjust_setting(
+                                    setting_map[key], direction
+                                )
+                                return
+
+                        button_y = (
+                            screen_top + screen_height - 42
+                        )
+                        button_gap = 8
+                        button_width = (
+                            screen_width - 36 - 2 * button_gap
+                        ) / 3
+                        if button_y <= y <= button_y + 30:
+                            relative_x = x - (screen_left + 18)
+                            if 0 <= relative_x <= button_width:
+                                self._save_settings()
+                                return
+                            if (
+                                button_width + button_gap
+                                <= relative_x
+                                <= 2 * button_width + button_gap
+                            ):
+                                self._reset_settings()
+                                return
+                            if (
+                                2 * (button_width + button_gap)
+                                <= relative_x
+                                <= 3 * button_width + 2 * button_gap
+                            ):
+                                self.runtime.go_home()
+                                self._draw_device()
+                                return
+                        return
+
+                    # Original phone Settings controls.
                     if 39 <= x <= 321 and 125 <= y <= 173:
                         self._rename_device()
                         return
-
                     if 39 <= x <= 321 and 181 <= y <= 229:
                         self._cycle_device_type()
                         return
 
                     row_y = 260
-                    row_height = 56
-                    setting_ids = (
+                    for setting_id in (
                         "display", "ram_mb", "cpu_cores", "storage_mb"
-                    )
-
-                    for setting_id in setting_ids:
+                    ):
                         if row_y + 10 <= y <= row_y + 40:
                             if 220 <= x <= 248:
                                 self._adjust_setting(setting_id, -1)
@@ -1909,36 +2779,41 @@ class DeviceWindow:
                             if 274 <= x <= 302:
                                 self._adjust_setting(setting_id, 1)
                                 return
-                        row_y += row_height
+                        row_y += 56
 
                     if 39 <= x <= 164 and 500 <= y <= 542:
                         self._save_settings()
                         return
-
                     if 196 <= x <= 321 and 500 <= y <= 542:
                         self._reset_settings()
                         return
 
                 button_y = 48 + screen_height - 85
-
                 if 105 <= x <= 255 and button_y <= y <= button_y + 42:
                     self.runtime.go_home()
                     self._draw_device()
-
                 return
 
             if self.runtime.state.value != "home":
                 return
 
             apps = self.runtime.get_available_apps()
-            icon_y = 48 + screen_height * 0.70
-
             for index, app in enumerate(apps):
-                icon_x = 38 + index * 68
+                if is_phone:
+                    icon_x, icon_y = self._home_app_grid_position(
+                        index, screen_height
+                    )
+                    icon_size = 48
+                else:
+                    icon_x, icon_y, icon_size = (
+                        self._alternative_home_app_position(
+                            index, screen_height
+                        )
+                    )
 
                 if (
-                    icon_x <= x <= icon_x + 48
-                    and icon_y <= y <= icon_y + 48
+                    icon_x <= x <= icon_x + icon_size
+                    and icon_y <= y <= icon_y + icon_size
                 ):
                     self.runtime.open_app(app["id"])
                     self._draw_device()

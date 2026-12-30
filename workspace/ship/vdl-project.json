@@ -1,0 +1,10 @@
+{
+    "schema_version": 1,
+    "project_id": "0b96f3b6-156d-45a9-8e4f-4de076d7e641",
+    "name": "ship",
+    "project_type": "application",
+    "language": "dart",
+    "framework": null,
+    "version": "0.1.0",
+    "entry_point": "bin/main.dart"
+}
