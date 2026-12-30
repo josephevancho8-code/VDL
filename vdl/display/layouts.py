@@ -1,6 +1,6 @@
 """Form-factor layout specifications for VDL virtual devices."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -58,3 +58,34 @@ def get_form_factor_layout(device_type: str) -> FormFactorLayout:
 def get_supported_form_factors() -> tuple[str, ...]:
     """Return all supported device types."""
     return tuple(FORM_FACTOR_LAYOUTS)
+
+
+def get_oriented_form_factor_layout(device_type, orientation="portrait"):
+    base = get_form_factor_layout(device_type)
+
+    if device_type not in ("phone", "tablet"):
+        return base
+
+    if orientation not in ("portrait", "landscape"):
+        raise ValueError("Unsupported orientation.")
+
+    if orientation == "portrait":
+        return replace(base, orientation="portrait")
+
+    if device_type == "phone":
+        return replace(
+            base,
+            orientation="landscape",
+            aspect_ratio=19.5 / 9,
+            frame_width=720,
+            frame_padding=48,
+            screen_inset_x=24,
+            screen_inset_y=12
+        )
+
+    return replace(
+        base,
+        orientation="landscape",
+        aspect_ratio=4 / 3,
+        frame_width=600
+    )

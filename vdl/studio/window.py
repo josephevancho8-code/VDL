@@ -15,6 +15,7 @@ from vdl.studio.recent_projects import RecentProjectsError, RecentProjectsStore
 from vdl.studio.artifacts import ArtifactManager, ArtifactManagerError
 from vdl.studio.package_builder import PackageBuilder
 from vdl.studio.terminal_window import TerminalWindow
+from vdl.paths import APP_ROOT, WORKSPACE_ROOT
 
 
 class StudioWindow:
@@ -24,8 +25,9 @@ class StudioWindow:
         self.device = device
         self.device_window = device_window
 
-        self.vdl_root = Path(__file__).resolve().parents[2]
-        self.os_root = self.vdl_root / "workspace" / "os"
+        self.app_root = APP_ROOT
+        self.vdl_root = WORKSPACE_ROOT
+        self.os_root = WORKSPACE_ROOT / "os"
 
         self.project_manager = ProjectManager()
         self.recent_projects = None
@@ -66,6 +68,41 @@ class StudioWindow:
         self._poll_output()
 
     def _build_interface(self):
+
+        menubar = tk.Menu(self.window)
+        transfer_menu = tk.Menu(menubar, tearoff=False)
+
+        transfer_menu.add_command(
+            label="Export Portable Project",
+            command=self.export_portable_project
+        )
+
+        transfer_menu.add_command(
+            label="Import Portable Project",
+            command=self.import_portable_project
+        )
+
+        transfer_menu.add_command(
+            label="Check Compatibility",
+            command=self.check_project_compatibility
+        )
+
+        transfer_menu.add_command(
+            label="Manage Dependencies",
+            command=self.manage_dependencies
+        )
+
+        transfer_menu.add_command(
+            label="Restore Dependencies",
+            command=self.restore_project_dependencies
+        )
+
+        menubar.add_cascade(
+            label="Project Transfer",
+            menu=transfer_menu
+        )
+
+        self.window.configure(menu=menubar)
         toolbar = tk.Frame(self.window, bg="#202938", highlightthickness=1,
                            highlightbackground="#303c50")
         toolbar.pack(fill="x", padx=12, pady=10)
@@ -986,6 +1023,376 @@ class StudioWindow:
 
         self._set_project(project)
 
+
+    def export_portable_project(self):
+        from vdl.runtime.transfer import export_project
+
+        try:
+            if self.worker_running:
+                raise ValueError("Wait for the current build to finish.")
+
+            if self.current_file is not None:
+                path = self._safe_path(
+                    self.project_root / self.current_file
+                )
+
+                if self.editor.get("1.0", "end-1c") != path.read_text(
+                    encoding="utf-8"
+                ):
+                    raise ValueError("Save your editor changes first.")
+
+            destination = filedialog.asksaveasfilename(
+                title="Export Portable Project",
+                defaultextension=".vdlproject",
+                filetypes=[("VDL Project", "*.vdlproject")],
+                parent=self.window
+            )
+
+            if not destination:
+                return
+
+            result = export_project(
+                self.project_root, destination
+            )
+
+            self._log(f"Portable project exported: {result}")
+
+            messagebox.showinfo(
+                "Export complete", str(result),
+                parent=self.window
+            )
+
+        except (OSError, ValueError, RuntimeError) as error:
+            messagebox.showerror(
+                "Export failed", str(error),
+                parent=self.window
+            )
+
+
+    def import_portable_project(self):
+        import tempfile
+        from pathlib import PureWindowsPath
+        from zipfile import BadZipFile
+        from vdl.runtime.transfer import import_project
+
+        try:
+            if self.worker_running:
+                raise ValueError("Wait for the current build to finish.")
+
+            if self.current_file is not None:
+                path = self._safe_path(
+                    self.project_root / self.current_file
+                )
+
+                if self.editor.get("1.0", "end-1c") != path.read_text(
+                    encoding="utf-8"
+                ):
+                    raise ValueError("Save your editor changes first.")
+
+            source = filedialog.askopenfilename(
+                title="Import Portable Project",
+                filetypes=[("VDL Project", "*.vdlproject")],
+                parent=self.window
+            )
+
+            if not source:
+                return
+
+            parent = filedialog.askdirectory(
+                title="Choose project storage location",
+                initialdir=str(self.vdl_root),
+                mustexist=True,
+                parent=self.window
+            )
+
+            if not parent:
+                return
+
+            name = simpledialog.askstring(
+                "Import Project",
+                "Project folder name:",
+                initialvalue=Path(source).stem,
+                parent=self.window
+            )
+
+            if not name:
+                return
+
+            if (
+                not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", name)
+                or PureWindowsPath(name).is_reserved()
+            ):
+                raise ValueError("Invalid project folder name.")
+
+            destination = Path(parent) / name
+
+            if destination.exists() or destination.is_symlink():
+                raise FileExistsError("Project folder already exists.")
+
+            with tempfile.TemporaryDirectory(dir=parent) as folder:
+                staged = import_project(
+                    source, Path(folder) / "project"
+                )
+
+                self.project_manager.open_project(staged)
+
+                if destination.exists() or destination.is_symlink():
+                    raise FileExistsError("Project folder already exists.")
+
+                staged.rename(destination)
+
+            project = self.project_manager.open_project(destination)
+            self._set_project(project)
+
+            messagebox.showinfo(
+                "Import complete", str(destination),
+                parent=self.window
+            )
+
+        except (OSError, ValueError, RuntimeError,
+                ProjectManagerError, BadZipFile) as error:
+            messagebox.showerror(
+                "Import failed", str(error),
+                parent=self.window
+            )
+
+
+    def check_project_compatibility(self):
+        import json
+        from vdl.runtime.environment import RuntimeEnvironment
+        from vdl.runtime.compatibility import check_compatibility
+        from vdl.runtime.dependencies import check_dependencies
+
+        try:
+            env = RuntimeEnvironment()
+
+            lines = [
+                f"Project: {self.current_project.name}",
+                f"Host: {env.platform}",
+                f"Architecture: {env.architecture}",
+                "",
+            ]
+
+            declared = False
+
+            for name in ("vdl-project.json", "manifest.json"):
+                path = self._safe_path(self.project_root / name)
+
+                if not path.is_file():
+                    continue
+
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+
+                if not isinstance(manifest, dict):
+                    raise ValueError("Invalid manifest.")
+
+                if "runtime_requirements" not in manifest:
+                    continue
+
+                declared = True
+                requirements = manifest["runtime_requirements"]
+
+                if not isinstance(requirements, dict):
+                    raise ValueError("Invalid runtime requirements.")
+
+                runtime = check_compatibility(requirements)
+                dependencies = check_dependencies(
+                    requirements.get("dependencies", {}),
+                    env.registry.installed()
+                )
+
+                errors = runtime["errors"] + dependencies["errors"]
+
+                lines.append(name)
+                lines.extend(errors or ["Requirements satisfied."])
+
+            if not declared:
+                lines.append("Legacy project: No runtime requirements declared.")
+
+            lines.append("")
+            lines.append("Checks saved manifests and registered versions only.")
+
+            messagebox.showinfo(
+                "Project Compatibility",
+                chr(10).join(lines),
+                parent=self.window
+            )
+
+        except (OSError, ValueError, RuntimeError) as error:
+            messagebox.showerror(
+                "Compatibility check failed",
+                str(error),
+                parent=self.window
+            )
+
+
+    def manage_dependencies(self):
+        import json
+        from vdl.runtime.environment import RuntimeEnvironment
+
+        try:
+            env = RuntimeEnvironment()
+            installed = env.registry.installed()
+
+            lines = [
+                f"Project: {self.current_project.name}",
+                f"Platform: {env.platform}",
+                f"Architecture: {env.architecture}",
+                "",
+                "REGISTERED DEPENDENCIES",
+            ]
+
+            for name, version in sorted(installed.items()):
+                lines.append(f"{name}: {version}")
+
+            if not installed:
+                lines.append("No dependencies registered.")
+
+            lines.extend(["", "PROJECT REQUIREMENTS"])
+
+            found = False
+
+            for filename in ("vdl-project.json", "manifest.json"):
+                path = self._safe_path(self.project_root / filename)
+
+                if not path.is_file():
+                    continue
+
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                required = manifest.get(
+                    "runtime_requirements", {}
+                ).get("dependencies", {})
+
+                for name, version in sorted(required.items()):
+                    found = True
+
+                    if name not in installed:
+                        status = "Missing"
+                    elif installed[name] != version:
+                        status = "Version mismatch"
+                    else:
+                        status = "Registered"
+
+                    lines.append(f"{name} {version}: {status}")
+
+            if not found:
+                lines.append("No dependencies declared.")
+
+            bundle = self.project_root / ".vdl-dependencies"
+
+            lines.extend([
+                "",
+                "OFFLINE PACKAGE BUNDLE",
+                "Available (not verified)" if
+                (bundle / "catalog.json").is_file()
+                else "Not available",
+                "",
+                "RUNTIME DIRECTORY",
+                str(env.root),
+            ])
+
+            messagebox.showinfo(
+                "VDL Dependency Manager",
+                chr(10).join(lines),
+                parent=self.window
+            )
+
+        except (OSError, ValueError, RuntimeError,
+                AttributeError, TypeError) as error:
+            messagebox.showerror(
+                "Dependency manager error",
+                str(error),
+                parent=self.window
+            )
+
+
+    def restore_project_dependencies(self):
+        import json
+        from vdl.runtime.environment import RuntimeEnvironment
+        from vdl.runtime.bundle import restore_dependencies
+
+        try:
+            if self.worker_running:
+                raise ValueError("Wait for the current build to finish.")
+
+            required = {}
+
+            for filename in ("vdl-project.json", "manifest.json"):
+                path = self._safe_path(self.project_root / filename)
+
+                if not path.is_file():
+                    continue
+
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                dependencies = manifest.get(
+                    "runtime_requirements", {}
+                ).get("dependencies", {})
+
+                if not isinstance(dependencies, dict):
+                    raise ValueError("Invalid dependency requirements.")
+
+                for name, version in dependencies.items():
+                    if not isinstance(version, str) or not version.strip():
+                        raise ValueError("Invalid dependency version.")
+
+                    if name in required and required[name] != version:
+                        raise ValueError(f"Conflicting versions: {name}")
+
+                    required[name] = version
+
+            if not required:
+                messagebox.showinfo(
+                    "Restore Dependencies",
+                    "No dependencies declared.",
+                    parent=self.window
+                )
+                return
+
+            env = RuntimeEnvironment()
+            installed = env.registry.installed()
+
+            for name, version in required.items():
+                if name in installed and installed[name] != version:
+                    raise ValueError(
+                        f"Installed version conflict: {name}"
+                    )
+
+            approved = messagebox.askyesno(
+                "Restore Dependencies",
+                "Restore bundled dependencies into VDL's runtime?"
+                + chr(10) + chr(10)
+                + chr(10).join(
+                    f"{name}: {version}"
+                    for name, version in sorted(required.items())
+                )
+                + chr(10) + chr(10)
+                + "Only restore packages from sources you trust.",
+                parent=self.window
+            )
+
+            if not approved:
+                return
+
+            restored = restore_dependencies(
+                self.project_root, env, required
+            )
+
+            self._log(f"Restored {len(restored)} dependencies.")
+
+            messagebox.showinfo(
+                "Restoration complete",
+                f"Restored {len(restored)} dependencies.",
+                parent=self.window
+            )
+
+        except (OSError, ValueError, RuntimeError,
+                KeyError, AttributeError, TypeError) as error:
+            messagebox.showerror(
+                "Restoration failed",
+                str(error),
+                parent=self.window
+            )
+
     def _safe_path(self, path):
         resolved = Path(path).resolve()
 
@@ -1434,7 +1841,7 @@ class StudioWindow:
                 "discover",
                 "-v",
             ],
-            cwd=self.vdl_root,
+            cwd=self.app_root,
         )
 
     def save_file_if_needed(self):

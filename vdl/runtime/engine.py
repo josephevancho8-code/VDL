@@ -1,6 +1,9 @@
 """Virtual OS runtime engine for VDL."""
 
 import json
+from vdl.runtime.network import NetworkService
+from vdl.runtime.http_service import HTTPService
+from vdl.runtime.browser import BrowserService
 
 from vdl.runtime.applications import (
     ApplicationManager,
@@ -54,9 +57,17 @@ class OSRuntime:
 
     """Runs the initial guest operating system inside a VDL device."""
 
-    def __init__(self, os_directory, storage_manager=None):
+    def __init__(self, os_directory, storage_manager=None, runtime_environment=None):
         self.os_directory = Path(os_directory).resolve()
         self.storage_manager = storage_manager
+        self.runtime_environment = runtime_environment
+        self.network = NetworkService()
+        self.http = HTTPService(self.network)
+        self.browser = BrowserService(self.http)
+        from vdl.runtime.audio import AudioService
+        self.audio = AudioService()
+        from vdl.runtime.music import MusicLibrary
+        self.music = MusicLibrary(storage_manager, self.audio)
         self.manifest_path = self.os_directory / "manifest.json"
 
         self.state = OSState.OFF
@@ -103,6 +114,39 @@ class OSRuntime:
                 or not app["name"].strip()
             ):
                 raise ValueError("Every app needs a valid id and name.")
+
+        if "runtime_requirements" in manifest:
+            from vdl.runtime.compatibility import check_compatibility
+
+            requirements = manifest["runtime_requirements"]
+
+            if not isinstance(requirements, dict):
+                raise OSRuntimeError("Invalid runtime requirements.")
+
+            result = check_compatibility(requirements)
+
+            if not result["compatible"]:
+                raise OSRuntimeError(
+                    "; ".join(result["errors"])
+                )
+
+            from vdl.runtime.dependencies import check_dependencies
+
+            installed = (
+                self.runtime_environment.registry.installed()
+                if self.runtime_environment is not None
+                else {}
+            )
+
+            dependencies = check_dependencies(
+                requirements.get("dependencies", {}),
+                installed,
+            )
+
+            if not dependencies["compatible"]:
+                raise OSRuntimeError(
+                    "; ".join(dependencies["errors"])
+                )
 
         self.manifest = manifest
 
@@ -193,6 +237,7 @@ class OSRuntime:
         if self.state == OSState.OFF:
             raise OSRuntimeError("OS is already shut down.")
 
+        self.audio.stop()
         self.current_app = None
         self.current_screen = None
         self.state = OSState.OFF

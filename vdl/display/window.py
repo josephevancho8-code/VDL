@@ -6,7 +6,10 @@ from datetime import datetime
 from dataclasses import replace
 
 from vdl.monitor.system_monitor import SystemMonitor
-from vdl.display.layouts import get_form_factor_layout
+from vdl.display.layouts import (
+    get_form_factor_layout,
+    get_oriented_form_factor_layout,
+)
 from vdl.studio.window import StudioWindow
 
 
@@ -89,6 +92,8 @@ class DeviceWindow:
             padx=14,
             pady=8,
         ).pack(side="right", padx=5)
+
+        self._build_hardware_toolbar()
 
         content = tk.Frame(self.root, bg="#e9edf5")
         content.pack(fill="both", expand=True, padx=20, pady=12)
@@ -335,6 +340,27 @@ class DeviceWindow:
                 if self.runtime.state.value != "off":
                     self.runtime.shutdown()
 
+            audio = self.runtime.audio
+
+            if action.__name__ == "pause":
+                self._resume_music_on_resume = (
+                    audio.state == "playing"
+                )
+
+                if self._resume_music_on_resume:
+                    audio.pause()
+
+            elif action.__name__ == "resume":
+                if getattr(self, "_resume_music_on_resume", False):
+                    audio.play()
+
+                self._resume_music_on_resume = False
+
+            elif action.__name__ == "stop":
+                self._resume_music_on_resume = False
+                audio.stop()
+                self._quick_panel_open = False
+
             # Pausing and resuming the device deliberately preserve
             # the guest OS state and its current screen.
             self._update_status()
@@ -372,6 +398,7 @@ class DeviceWindow:
         )
 
     def _update_clock(self):
+        self.runtime.audio.poll()
         self.clock_text.set(datetime.now().strftime("%H:%M"))
         self._draw_device()
         self.root.after(1000, self._update_clock)
@@ -404,8 +431,74 @@ class DeviceWindow:
 
     def _draw_device(self):
         self._refresh_device_information()
+        self._render_device(self.display_canvas)
 
-        canvas = self.display_canvas
+
+    def render_scene(self, width, height):
+        """Render existing VDL screens for a native frontend."""
+        from vdl.display.scene import CanvasScene
+
+        scene = CanvasScene(width, height)
+        self._render_device(scene)
+        return scene
+
+
+    def _current_device_orientation(self):
+        kind = self.device.profile.device_type
+
+        if kind not in ("phone", "tablet"):
+            return get_form_factor_layout(kind).orientation
+
+        manual = getattr(
+            self, "_device_orientations", {}
+        ).get(kind, "portrait")
+
+        if (
+            getattr(self, "_fullscreen_rotation", False)
+            and not getattr(self, "_rotation_locked", False)
+        ):
+            return "landscape"
+
+        return manual
+
+    def _uses_portrait_phone_layout(self):
+        layout = self.form_factor_layout
+
+        return (
+            layout.device_type == "phone"
+            and layout.orientation == "portrait"
+        )
+
+    def _rotate_device(self):
+        kind = self.device.profile.device_type
+
+        if kind not in ("phone", "tablet"):
+            return
+
+        if not hasattr(self, "_device_orientations"):
+            self._device_orientations = {}
+
+        current = self._device_orientations.get(kind, "portrait")
+
+        self._device_orientations[kind] = (
+            "landscape" if current == "portrait"
+            else "portrait"
+        )
+
+        self._draw_device()
+
+    def _set_fullscreen_rotation(self, enabled):
+        if getattr(self, "_fullscreen_rotation", False) != enabled:
+            self._fullscreen_rotation = enabled
+            self._draw_device()
+
+    def _toggle_rotation_lock(self):
+        self._rotation_locked = not getattr(
+            self, "_rotation_locked", False
+        )
+        self._draw_device()
+
+    def _render_device(self, canvas):
         canvas.delete("all")
 
         width = canvas.winfo_width()
@@ -415,8 +508,9 @@ class DeviceWindow:
             return
 
         profile = self.device.profile
-        self.form_factor_layout = get_form_factor_layout(
-            profile.device_type
+        self.form_factor_layout = get_oriented_form_factor_layout(
+            profile.device_type,
+            self._current_device_orientation()
         )
 
         # Virtual screen geometry follows the selected form factor.
@@ -485,7 +579,7 @@ class DeviceWindow:
                     canvas, box, scale, screen_height
                 )
             else:
-                if self.form_factor_layout.device_type == "phone":
+                if self._uses_portrait_phone_layout():
                     self._draw_home_screen(
                         canvas, box, scale, screen_height
                     )
@@ -498,8 +592,19 @@ class DeviceWindow:
         else:
             self._draw_stopped_screen(canvas, box, scale, screen_height)
 
+        if (
+            self.device.state.value == "running"
+            and getattr(self, "_quick_panel_open", False)
+        ):
+            self._draw_quick_controls(
+                canvas, box, scale, screen_height
+            )
+
         # Phone-only physical details.
-        if layout.device_type == "phone":
+        if (
+            layout.device_type == "phone"
+            and layout.orientation == "portrait"
+        ):
             canvas.create_rectangle(
                 *box(145, 17, 70, 5),
                 fill="#080b10",
@@ -516,29 +621,229 @@ class DeviceWindow:
                 outline="",
             )
 
-    def _draw_status_bar(self, canvas, box, scale):
+
+
+    def _network_status_label(self):
+        network = self.runtime.network
+
+        if network.airplane_mode:
+            return "AIRPLANE"
+
+        if network.wifi_enabled:
+            return "Wi-Fi"
+
+        return "OFFLINE"
+
+
+    def _quick_controls_layout(self, screen_height):
+        layout = self.form_factor_layout
+
+        left = layout.screen_inset_x
+        top = layout.screen_inset_y
+        width = layout.frame_width - 2 * left
+        available = width - 24
+
+        controls = []
+
+        groups = [
+            (68, ("Wi-Fi", "Airplane")),
+            (145, ("Previous", "Play/Pause", "Next")),
+            (190, ("Vol -", "Vol +", "Mute")),
+        ]
+
+        if self.device.profile.device_type in ("phone", "tablet"):
+            groups.append((225, ("Rotation Lock",)))
+
+        groups.append(
+            (screen_height - 39, ("Settings", "Close"))
+        )
+
+        for offset, labels in groups:
+            w = (available - (len(labels) - 1) * 6) / len(labels)
+
+            for i, key in enumerate(labels):
+                controls.append((
+                    key,
+                    left + 12 + i * (w + 6),
+                    top + offset,
+                    w, 28
+                ))
+
+        return left, top, width, controls
+
+    def _draw_quick_controls(self, canvas, box, scale, screen_height):
+        left, top, width, controls = self._quick_controls_layout(
+            screen_height
+        )
+
+        audio = self.runtime.audio
+        network = self.runtime.network
+
         canvas.create_rectangle(
-            *box(24, 48, 312, 29),
-            fill="#f4f7fc",
-            outline="",
+            *box(left, top + 29, width, screen_height - 29),
+            fill="#202938", outline=""
+        )
+
+        def label(x, y, title, size=11, bold=False, anchor="w"):
+            font = ("Arial", -max(1, int(size * scale)))
+
+            if bold:
+                font += ("bold",)
+
+            canvas.create_text(
+                *box(x, y, 0, 0)[:2],
+                text=title,
+                anchor=anchor,
+                fill="white",
+                font=font
+            )
+
+        label(left + 12, top + 46, "Quick Controls", 18, True)
+
+        track = audio.track.name if audio.track else "No music selected"
+
+        limit = max(20, int(width / 7))
+
+        if len(track) > limit:
+            track = track[:limit - 3] + "..."
+
+        label(left + 12, top + 112, track, 12, True)
+        label(left + 12, top + 130, audio.state.title(), 10)
+
+        label(
+            left + 12, top + 181,
+            f"Media volume: {audio.volume}%", 11
+        )
+
+        for key, x, y, w, h in controls:
+            title = key
+            color = "#435675"
+
+            if key == "Wi-Fi":
+                title = "Wi-Fi ON" if network.wifi_enabled else "Wi-Fi OFF"
+                color = "#398d70" if network.wifi_enabled else "#435675"
+
+            elif key == "Airplane":
+                title = (
+                    "Airplane ON" if network.airplane_mode
+                    else "Airplane OFF"
+                )
+
+                if network.airplane_mode:
+                    color = "#d49a36"
+
+            elif key == "Play/Pause":
+                title = "Pause" if audio.state == "playing" else "Play"
+                color = "#8b5cf6"
+
+            elif key == "Rotation Lock":
+                locked = getattr(self, "_rotation_locked", False)
+
+                title = (
+                    "Rotation Locked" if locked
+                    else "Auto-Rotate Enabled"
+                )
+
+                if locked:
+                    color = "#d49a36"
+
+            elif key == "Mute" and audio.muted:
+                title = "Unmute"
+
+            canvas.create_rectangle(
+                *box(x, y, w, h),
+                fill=color, outline=""
+            )
+
+            label(
+                x + w / 2, y + h / 2,
+                title, 10, True, "center"
+            )
+
+    def _handle_quick_controls(self, x, y, screen_height):
+        _, _, _, controls = self._quick_controls_layout(
+            screen_height
+        )
+
+        audio = self.runtime.audio
+        network = self.runtime.network
+        music = self.runtime.music
+
+        for key, bx, by, bw, bh in controls:
+            if not (
+                bx <= x <= bx + bw and by <= y <= by + bh
+            ):
+                continue
+
+            if key == "Close":
+                self._quick_panel_open = False
+
+            elif key == "Settings":
+                self.runtime.open_app("settings")
+                self._guest_settings_page = None
+                self._quick_panel_open = False
+
+            elif key == "Wi-Fi":
+                if not network.airplane_mode:
+                    network.set_wifi(not network.wifi_enabled)
+
+            elif key == "Airplane":
+                network.set_airplane_mode(not network.airplane_mode)
+
+            elif key == "Play/Pause":
+                if audio.state == "playing":
+                    audio.pause()
+                elif audio.track is not None:
+                    audio.play()
+                else:
+                    music.next_track()
+
+            elif key == "Previous":
+                music.next_track(-1)
+
+            elif key == "Next":
+                music.next_track(1)
+
+            elif key == "Vol -":
+                self._change_media_volume(-1)
+
+            elif key == "Vol +":
+                self._change_media_volume(1)
+
+            elif key == "Rotation Lock":
+                self._toggle_rotation_lock()
+
+            elif key == "Mute":
+                self._toggle_media_mute()
+
+            self._draw_device()
+            return
+
+    def _draw_status_bar(self, canvas, box, scale):
+        layout = self.form_factor_layout
+        left = layout.screen_inset_x
+        top = layout.screen_inset_y
+        width = layout.frame_width - 2 * left
+
+        canvas.create_rectangle(
+            *box(left, top, width, 29),
+            fill="#f4f7fc", outline=""
         )
 
         canvas.create_text(
-            box(38, 53, 45, 20)[0],
-            box(38, 53, 45, 20)[1],
+            *box(left + 14, top + 5, 0, 0)[:2],
             text=self.clock_text.get(),
             anchor="nw",
             fill="#263653",
-            font=("Arial", max(7, int(10 * scale)), "bold"),
+            font=("Arial", max(7, int(10 * scale)), "bold")
         )
 
         canvas.create_text(
-            box(300, 53, 28, 20)[0],
-            box(300, 53, 28, 20)[1],
-            text="●  ▰",
-            anchor="nw",
+            *box(left + width - 10, top + 5, 0, 0)[:2],
+            text=self._network_status_label() + "  Controls ▾",
+            anchor="ne",
             fill="#263653",
-            font=("Arial", max(6, int(8 * scale))),
+            font=("Arial", max(6, int(8 * scale)))
         )
 
     def _home_app_grid_position(self, index, screen_height):
@@ -581,17 +886,11 @@ class DeviceWindow:
                 index, screen_height
             )
 
-            canvas.create_rectangle(
-                *box(icon_x, icon_y, 48, 48),
-                fill="#dce6f7",
-                outline="",
-            )
+            from vdl.display.icons import draw_app_icon
 
-            canvas.create_text(
-                *box(icon_x + 24, icon_y + 24, 0, 0)[:2],
-                text=app["name"][:1].upper(),
-                fill="#4977bd",
-                font=("Arial", max(10, int(15 * scale)), "bold"),
+            draw_app_icon(
+                canvas, box, app["id"],
+                icon_x, icon_y, 48
             )
 
             canvas.create_text(
@@ -621,12 +920,15 @@ class DeviceWindow:
         screen = self.runtime.current_screen
         title = screen.title if screen else self.runtime.manifest["display_name"]
 
-        if device_type == "tablet":
+        if device_type in ("phone", "tablet"):
             background = "#e9eff8"
             columns = 4
             tile_size = 58
             tile_gap = 24
-            heading = "Tablet Home"
+            heading = (
+                "Phone Home" if device_type == "phone"
+                else "Tablet Home"
+            )
         elif device_type in ("laptop", "workstation"):
             background = "#dce6f3" if device_type == "laptop" else "#d8e0ec"
             columns = 5 if device_type == "workstation" else 4
@@ -666,7 +968,7 @@ class DeviceWindow:
 
         canvas.create_text(
             *box(screen_right - 18, screen_top + 25, 0, 0)[:2],
-            text=self.clock_text.get(),
+            text=self.clock_text.get() + "  Controls ▾",
             anchor="ne",
             fill=secondary,
             font=("Arial", max(7, int(10 * scale))),
@@ -691,20 +993,11 @@ class DeviceWindow:
             x = start_x + column * (tile_size + tile_gap)
             y = start_y + row * (tile_size + 42)
 
-            tile_fill = "#34435c" if dark else "#d5e2f5"
-            accent = "#83b6ff" if dark else "#4977bd"
+            from vdl.display.icons import draw_app_icon
 
-            canvas.create_rectangle(
-                *box(x, y, tile_size, tile_size),
-                fill=tile_fill,
-                outline="",
-            )
-
-            canvas.create_text(
-                *box(x + tile_size / 2, y + tile_size / 2, 0, 0)[:2],
-                text=app["name"][:1].upper(),
-                fill=accent,
-                font=("Arial", max(14, int(22 * scale)), "bold"),
+            draw_app_icon(
+                canvas, box, app["id"],
+                x, y, tile_size
             )
 
             canvas.create_text(
@@ -736,13 +1029,16 @@ class DeviceWindow:
         layout = self.form_factor_layout
         device_type = layout.device_type
         screen_width = layout.frame_width - (layout.screen_inset_x * 2)
-        columns = 4 if device_type in ("tablet", "laptop") else (
+        columns = 4 if device_type in ("phone", "tablet", "laptop") else (
             5 if device_type == "workstation" else 3
         )
         tile_size = 58 if device_type in (
-            "tablet", "laptop", "workstation"
+            "phone", "tablet", "laptop", "workstation"
         ) else 76
-        tile_gap = 28 if tile_size == 58 else 24
+        tile_gap = (
+            28 if device_type in ("laptop", "workstation")
+            else 24
+        )
         total_width = columns * tile_size + (columns - 1) * tile_gap
         start_x = layout.screen_inset_x + max(
             12, (screen_width - 48 - total_width) / 2
@@ -756,6 +1052,444 @@ class DeviceWindow:
             tile_size,
         )
 
+
+    def _browser_layout(self, screen_height):
+        layout = self.form_factor_layout
+        left = layout.screen_inset_x
+        top = layout.screen_inset_y
+        width = layout.frame_width - 2 * left
+
+        controls = (
+            ("address", left + 10, top + 34, width - 90, 30),
+            ("refresh", left + width - 74, top + 34, 64, 30),
+            ("previous", left + 10, top + screen_height - 38, 65, 28),
+            ("home", left + width / 2 - 35,
+             top + screen_height - 38, 70, 28),
+            ("next", left + width - 75,
+             top + screen_height - 38, 65, 28),
+        )
+
+        return left, top, width, controls
+
+    def _browser_pages(self, screen_height):
+        import textwrap
+
+        _, _, width, _ = self._browser_layout(screen_height)
+
+        content = getattr(
+            self, "_browser_content",
+            "Welcome to VDL Browser. Select the address bar to visit a website."
+        )
+
+        lines = []
+
+        for paragraph in content.splitlines():
+            lines.extend(
+                textwrap.wrap(paragraph, max(15, int((width - 30) / 7)))
+                or [""]
+            )
+
+        count = max(1, int((screen_height - 130) / 16))
+
+        return [
+            lines[i:i + count]
+            for i in range(0, len(lines), count)
+        ] or [[""]]
+
+    def _draw_browser_screen(self, canvas, box, scale, screen_height):
+        left, top, width, controls = self._browser_layout(screen_height)
+
+        address = getattr(self, "_browser_address", "")
+        busy = getattr(self, "_browser_busy", False)
+
+        labels = {
+            "address": address or "Enter website address",
+            "refresh": "Refresh",
+            "previous": "Prev",
+            "home": "Home",
+            "next": "Next",
+        }
+
+        for key, x, y, w, h in controls:
+            canvas.create_rectangle(
+                *box(x, y, w, h),
+                fill="#eaf0f9" if key == "address" else "#3978d4",
+                outline=""
+            )
+
+            limit = max(6, int(w / 7))
+            label = labels[key]
+
+            if len(label) > limit:
+                label = label[:limit - 3] + "..."
+
+            canvas.create_text(
+                *box(x + w / 2, y + h / 2, 0, 0)[:2],
+                text=label,
+                fill="#263653" if key == "address" else "white",
+                font=("Arial", -max(1, int(11 * scale)))
+            )
+
+        pages = self._browser_pages(screen_height)
+        page = min(getattr(self, "_browser_page", 0), len(pages) - 1)
+
+        status = "Loading..." if busy else f"Page {page + 1} / {len(pages)}"
+
+        canvas.create_text(
+            *box(left + 14, top + 70, 0, 0)[:2],
+            text=status, anchor="nw", fill="#718096",
+            font=("Arial", -max(1, int(10 * scale)))
+        )
+
+        for index, line in enumerate(pages[page]):
+            canvas.create_text(
+                *box(left + 14, top + 88 + index * 16, 0, 0)[:2],
+                text=line, anchor="nw", fill="#263653",
+                font=("Arial", -max(1, int(11 * scale)))
+            )
+
+    def _load_browser_page(self, url):
+        import queue
+        import threading
+
+        if getattr(self, "_browser_busy", False):
+            return
+
+        if "://" not in url:
+            url = "https://" + url
+
+        self._browser_busy = True
+        self._browser_address = url
+        self._draw_device()
+
+        results = queue.Queue()
+        browser = self.runtime.browser
+
+        def worker():
+            try:
+                content = browser.navigate(url)
+                results.put((browser.url, content))
+            except Exception as error:
+                results.put((url, f"Connection failed: {error}"))
+
+        def poll():
+            try:
+                address, content = results.get_nowait()
+            except queue.Empty:
+                self.root.after(100, poll)
+                return
+
+            self._browser_address = address
+            self._browser_content = content
+            self._browser_page = 0
+            self._browser_busy = False
+            self._draw_device()
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(100, poll)
+
+    def _handle_browser_tap(self, x, y, screen_height):
+        _, _, _, controls = self._browser_layout(screen_height)
+
+        for key, bx, by, bw, bh in controls:
+            if not (bx <= x <= bx + bw and by <= y <= by + bh):
+                continue
+
+            if key == "home":
+                self.runtime.go_home()
+
+            elif key == "address":
+                if getattr(self, "_browser_busy", False):
+                    return
+
+                url = simpledialog.askstring(
+                    "VDL Browser", "Website address:",
+                    initialvalue=getattr(self, "_browser_address", ""),
+                    parent=self.root
+                )
+
+                if url and url.strip():
+                    self._load_browser_page(url.strip())
+
+            elif key == "refresh":
+                url = getattr(self, "_browser_address", "")
+                if url:
+                    self._load_browser_page(url)
+
+            elif key in ("previous", "next"):
+                pages = self._browser_pages(screen_height)
+                page = getattr(self, "_browser_page", 0)
+                direction = -1 if key == "previous" else 1
+                self._browser_page = max(
+                    0, min(len(pages) - 1, page + direction)
+                )
+
+            self._draw_device()
+            return
+
+
+    def _music_layout(self, screen_height):
+        layout = self.form_factor_layout
+
+        left = layout.screen_inset_x
+        top = layout.screen_inset_y
+        width = layout.frame_width - 2 * left
+        usable = width - 24
+
+        controls = []
+
+        for y, labels in (
+            (120, ("Prev", "Play/Pause", "Next", "Stop")),
+            (152, ("Vol -", "Vol +", "Mute", "Import")),
+        ):
+            w = (usable - 12) / 4
+
+            for index, label in enumerate(labels):
+                controls.append((
+                    label,
+                    left + 12 + index * (w + 4),
+                    top + y,
+                    w, 27
+                ))
+
+        w = (usable - 8) / 3
+
+        for index, label in enumerate(("Earlier", "Home", "More")):
+            controls.append((
+                label,
+                left + 12 + index * (w + 4),
+                top + screen_height - 36,
+                w, 26
+            ))
+
+        tracks = self.runtime.music.list_tracks()
+        count = max(1, int((screen_height - 244) / 28))
+
+        pages = max(1, (len(tracks) + count - 1) // count)
+
+        page = max(
+            0, min(
+                getattr(self, "_music_page", 0),
+                pages - 1
+            )
+        )
+
+        visible = tracks[page * count:(page + 1) * count]
+
+        rows = [
+            (name, left + 12, top + 208 + i * 28, usable, 24)
+            for i, name in enumerate(visible)
+        ]
+
+        seek = (left + 12, top + 85, usable, 12)
+
+        return left, top, width, controls, rows, seek, page, pages
+
+    def _draw_music_screen(self, canvas, box, scale, screen_height):
+        left, top, width, controls, rows, seek, page, pages = (
+            self._music_layout(screen_height)
+        )
+
+        info = self.runtime.audio.information()
+
+        def label(x, y, value, size=11, color="#263653",
+                  anchor="w", bold=False):
+
+            font = ("Arial", -max(1, int(size * scale)))
+
+            if bold:
+                font += ("bold",)
+
+            canvas.create_text(
+                *box(x, y, 0, 0)[:2],
+                text=value,
+                fill=color,
+                anchor=anchor,
+                font=font
+            )
+
+        def shorten(value, limit):
+            if len(value) > limit:
+                return value[:max(1, limit - 3)] + "..."
+            return value
+
+        def format_time(seconds):
+            seconds = int(seconds)
+            return f"{seconds // 60}:{seconds % 60:02d}"
+
+        label(left + 12, top + 45, "Music", 20, bold=True)
+
+        track = info["track"] or "No track selected"
+
+        label(
+            left + 12, top + 67,
+            shorten(track, max(18, int(width / 7))),
+            12, bold=True
+        )
+
+        x, y, w, h = seek
+
+        canvas.create_rectangle(
+            *box(x, y, w, h),
+            fill="#dce3ee", outline=""
+        )
+
+        if info["duration"] > 0:
+            progress = min(1, info["position"] / info["duration"])
+
+            canvas.create_rectangle(
+                *box(x, y, w * progress, h),
+                fill="#8b5cf6", outline=""
+            )
+
+        label(
+            left + 12, top + 108,
+            format_time(info["position"]) + " / "
+            + format_time(info["duration"]),
+            10
+        )
+
+        label(
+            left + width - 12, top + 108,
+            f'Volume: {info["volume"]}%',
+            10, anchor="e"
+        )
+
+        for key, x, y, w, h in controls:
+            title = key
+
+            if key == "Play/Pause":
+                title = "Pause" if info["state"] == "playing" else "Play"
+
+            elif key == "Mute" and info["muted"]:
+                title = "Unmute"
+
+            canvas.create_rectangle(
+                *box(x, y, w, h),
+                fill="#8b5cf6" if key == "Play/Pause"
+                else "#435675",
+                outline=""
+            )
+
+            label(
+                x + w / 2, y + h / 2, title,
+                10, "white", "center", True
+            )
+
+        heading = f"Music Library ({page + 1}/{pages})"
+
+        if info["error"]:
+            heading = "Playback error"
+
+        label(left + 12, top + 193, heading, 12, bold=True)
+
+        for name, x, y, w, h in rows:
+            canvas.create_rectangle(
+                *box(x, y, w, h),
+                fill="#ddd1ff" if name == info["track"]
+                else "#eaf0f9",
+                outline=""
+            )
+
+            label(
+                x + 8, y + h / 2,
+                shorten(name, max(18, int(w / 6))),
+                11
+            )
+
+        if not rows:
+            label(
+                left + 12, top + 222,
+                "Import music to get started.", 11
+            )
+
+    def _handle_music_tap(self, x, y, screen_height):
+        from tkinter import filedialog
+
+        audio = self.runtime.audio
+        music = self.runtime.music
+
+        _, _, _, controls, rows, seek, page, pages = (
+            self._music_layout(screen_height)
+        )
+
+        sx, sy, sw, sh = seek
+
+        if sx <= x <= sx + sw and sy <= y <= sy + sh:
+            duration = audio.information()["duration"]
+
+            if duration > 0:
+                audio.seek(duration * (x - sx) / sw)
+
+            self._draw_device()
+            return
+
+        for name, bx, by, bw, bh in rows:
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                music.play_track(name)
+                self._draw_device()
+                return
+
+        for key, bx, by, bw, bh in controls:
+            if not (
+                bx <= x <= bx + bw and by <= y <= by + bh
+            ):
+                continue
+
+            if key == "Home":
+                self.runtime.go_home()
+
+            elif key == "Import":
+                source = filedialog.askopenfilename(
+                    title="Import into virtual Music library",
+                    filetypes=[
+                        ("Audio files",
+                         "*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.opus"),
+                        ("All files", "*")
+                    ],
+                    parent=self.root
+                )
+
+                if source:
+                    music.import_track(source)
+
+            elif key == "Play/Pause":
+                if audio.state == "playing":
+                    audio.pause()
+
+                elif audio.track is not None:
+                    audio.play()
+
+                else:
+                    music.next_track()
+
+            elif key == "Prev":
+                music.next_track(-1)
+
+            elif key == "Next":
+                music.next_track(1)
+
+            elif key == "Stop":
+                audio.stop()
+
+            elif key == "Vol -":
+                audio.set_volume(max(0, audio.volume - 5))
+
+            elif key == "Vol +":
+                audio.set_volume(min(100, audio.volume + 5))
+
+            elif key == "Mute":
+                audio.set_muted(not audio.muted)
+
+            elif key == "Earlier":
+                self._music_page = max(0, page - 1)
+
+            elif key == "More":
+                self._music_page = min(pages - 1, page + 1)
+
+            self._draw_device()
+            return
+
     def _draw_app_screen(self, canvas, box, scale, screen_height):
         """Draw the currently open guest application."""
         self._draw_status_bar(canvas, box, scale)
@@ -764,8 +1498,18 @@ class DeviceWindow:
         if screen is None:
             return
 
+        if self.runtime.current_app == "music":
+            self._draw_music_screen(canvas, box, scale, screen_height)
+            return
+
+        if self.runtime.current_app == "browser":
+            self._draw_browser_screen(
+                canvas, box, scale, screen_height
+            )
+            return
+
         if self.runtime.current_app == "settings":
-            if self.form_factor_layout.device_type == "phone":
+            if self._uses_portrait_phone_layout():
                 self._draw_settings_screen(
                     canvas, box, scale, screen_height
                 )
@@ -776,7 +1520,7 @@ class DeviceWindow:
             return
 
         if self.runtime.current_app == "files":
-            if self.form_factor_layout.device_type == "phone":
+            if self._uses_portrait_phone_layout():
                 self._draw_files_screen(
                     canvas, box, scale, screen_height
                 )
@@ -2229,262 +2973,303 @@ class DeviceWindow:
             else:
                 self._open_files_editor(child_path)
 
-    def _draw_alternative_settings_screen(
-        self, canvas, box, scale, screen_height
-    ):
-        """Draw Settings using the active non-phone screen dimensions."""
+
+    def _guest_settings_layout(self, screen_height):
         layout = self.form_factor_layout
+        phone = self._uses_portrait_phone_layout()
+
         left = layout.screen_inset_x
         top = layout.screen_inset_y
         width = layout.frame_width - 2 * left
-        right = left + width
 
-        foreground = "#263653"
-        muted = "#718096"
-        panel = "#eaf0f9"
-
-        canvas.create_text(
-            *box(left + 18, top + 20, 0, 0)[:2],
-            text="Settings",
-            anchor="nw",
-            fill=foreground,
-            font=("Arial", max(12, int(19 * scale)), "bold"),
+        categories = (
+            "Network & Internet",
+            "Connected Devices",
+            "Apps",
+            "Sound & Media",
+            "Display",
+            "Battery",
+            "Storage",
+            "Security",
+            "System",
+            "About Device",
         )
 
-        # Identity cards.
-        identity_y = top + 52
-        identity_gap = 10
-        identity_width = (width - 36 - identity_gap) / 2
+        columns = 1 if phone else 2
+        rows = (len(categories) + columns - 1) // columns
 
-        for index, (label, value) in enumerate((
-            ("DEVICE NAME", self.device.profile.name),
-            ("DEVICE TYPE • TAP TO CHANGE",
-             self.device.profile.device_type.title()),
-        )):
-            card_x = left + 18 + index * (identity_width + identity_gap)
-            canvas.create_rectangle(
-                *box(card_x, identity_y, identity_width, 43),
-                fill=panel, outline="",
-            )
-            canvas.create_text(
-                *box(card_x + 9, identity_y + 7, 0, 0)[:2],
-                text=label, anchor="nw", fill=muted,
-                font=("Arial", max(6, int(7 * scale)), "bold"),
-            )
-            canvas.create_text(
-                *box(card_x + 9, identity_y + 25, 0, 0)[:2],
-                text=value, anchor="nw", fill=foreground,
-                font=("Arial", max(7, int(9 * scale)), "bold"),
-            )
+        home_y = top + screen_height - (85 if phone else 42)
+        row_height = min(48, (home_y - top - 82) / rows)
+        card_width = (width - 36 - (columns - 1) * 10) / columns
 
-        profile = self.device.profile
-        rows = (
-            ("DISPLAY", f"{profile.screen_width} × {profile.screen_height}", "display"),
-            ("MEMORY", f"{profile.ram_mb} MB", "ram_mb"),
-            ("PROCESSOR", f"{profile.cpu_cores} cores", "cpu_cores"),
-            ("STORAGE", f"{profile.storage_mb} MB", "storage_mb"),
+        cards = []
+
+        for i, label in enumerate(categories):
+            x = left + 18 + (i % columns) * (card_width + 10)
+            y = top + 70 + (i // columns) * row_height
+            cards.append((label, x, y, card_width, row_height - 4))
+
+        home = (left + width / 2 - 75, home_y, 150, 30)
+
+        return left, top, width, cards, home
+
+    def _draw_alternative_settings_screen(
+        self, canvas, box, scale, screen_height
+    ):
+        self._draw_settings_screen(
+            canvas, box, scale, screen_height
         )
 
-        grid_y = identity_y + 55
-        grid_gap_x = 10
-        grid_gap_y = 8
-        card_width = (width - 36 - grid_gap_x) / 2
-        card_height = 48
 
-        for index, (label, value, setting_id) in enumerate(rows):
-            column = index % 2
-            row = index // 2
-            card_x = left + 18 + column * (card_width + grid_gap_x)
-            card_y = grid_y + row * (card_height + grid_gap_y)
-
-            canvas.create_rectangle(
-                *box(card_x, card_y, card_width, card_height),
-                fill=panel, outline="",
-            )
-            canvas.create_text(
-                *box(card_x + 9, card_y + 8, 0, 0)[:2],
-                text=label, anchor="nw", fill=muted,
-                font=("Arial", max(6, int(7 * scale)), "bold"),
-            )
-            canvas.create_text(
-                *box(card_x + 9, card_y + 28, 0, 0)[:2],
-                text=value, anchor="nw", fill=foreground,
-                font=("Arial", max(7, int(8 * scale)), "bold"),
-            )
-
-            button_size = 22
-            minus_x = card_x + card_width - 53
-            plus_x = card_x + card_width - 27
-            for button_x, symbol in (
-                (minus_x, "−"), (plus_x, "+")
-            ):
-                canvas.create_rectangle(
-                    *box(button_x, card_y + 13, button_size, button_size),
-                    fill="#d4e1f5", outline="",
-                )
-                canvas.create_text(
-                    *box(button_x + button_size / 2,
-                         card_y + 24, 0, 0)[:2],
-                    text=symbol, fill="#315f9f",
-                    font=("Arial", max(9, int(12 * scale)), "bold"),
-                )
-
-        # Three distinct bottom actions: Save, Reset and Home.
-        button_y = top + screen_height - 42
-        button_gap = 8
-        button_width = (width - 36 - 2 * button_gap) / 3
-        actions = (
-            ("SAVE", "#398d70"),
-            ("RESET", "#d49a36"),
-            ("HOME", "#3978d4"),
-        )
-        for index, (label, color) in enumerate(actions):
-            button_x = left + 18 + index * (button_width + button_gap)
-            canvas.create_rectangle(
-                *box(button_x, button_y, button_width, 30),
-                fill=color, outline="",
-            )
-            canvas.create_text(
-                *box(button_x + button_width / 2,
-                     button_y + 15, 0, 0)[:2],
-                text=label, fill="white",
-                font=("Arial", max(7, int(9 * scale)), "bold"),
-            )
-
-    def _draw_settings_screen(self, canvas, box, scale, screen_height):
-        """Display editable device identity and virtual hardware."""
-
-        canvas.create_text(
-            *box(180, 83, 0, 0)[:2],
-            text="Settings",
-            fill="#263653",
-            font=("Arial", max(17, int(22 * scale)), "bold"),
+    def _guest_network_controls(self, screen_height):
+        left, top, width, _, _ = self._guest_settings_layout(
+            screen_height
         )
 
-        canvas.create_text(
-            *box(180, 108, 0, 0)[:2],
-            text="Device identity",
-            fill="#77839a",
-            font=("Arial", max(7, int(9 * scale))),
+        network = self.runtime.network
+
+        return (
+            ("wifi", "Wi-Fi", network.wifi_enabled,
+             left + 18, top + 76, width - 36, 38),
+            ("airplane", "Airplane Mode", network.airplane_mode,
+             left + 18, top + 124, width - 36, 38),
         )
 
-        # Editable device name.
-        canvas.create_rectangle(
-            *box(39, 125, 282, 48),
-            fill="#eaf0f9",
-            outline="",
-        )
-        canvas.create_text(
-            *box(50, 136, 0, 0)[:2],
-            text="DEVICE NAME",
-            anchor="nw",
-            fill="#77839a",
-            font=("Arial", max(6, int(7 * scale)), "bold"),
-        )
-        canvas.create_text(
-            *box(50, 157, 0, 0)[:2],
-            text=self.device.profile.name,
-            anchor="nw",
-            fill="#263653",
-            font=("Arial", max(7, int(9 * scale)), "bold"),
+
+    def _change_media_volume(self, direction):
+        audio = self.runtime.audio
+
+        audio.set_volume(
+            max(0, min(100, audio.volume + direction * 5))
         )
 
-        # Device type selector.
-        canvas.create_rectangle(
-            *box(39, 181, 282, 48),
-            fill="#eaf0f9",
-            outline="",
-        )
-        canvas.create_text(
-            *box(50, 192, 0, 0)[:2],
-            text="DEVICE TYPE • TAP TO CHANGE",
-            anchor="nw",
-            fill="#77839a",
-            font=("Arial", max(6, int(7 * scale)), "bold"),
-        )
-        canvas.create_text(
-            *box(50, 213, 0, 0)[:2],
-            text=self.device.profile.device_type.title(),
-            anchor="nw",
-            fill="#263653",
-            font=("Arial", max(7, int(9 * scale)), "bold"),
+        self._draw_device()
+
+    def _toggle_media_mute(self):
+        audio = self.runtime.audio
+        audio.set_muted(not audio.muted)
+        self._draw_device()
+
+    def _guest_sound_controls(self, screen_height):
+        left, top, width, _, _ = self._guest_settings_layout(
+            screen_height
         )
 
-        canvas.create_text(
-            *box(50, 248, 0, 0)[:2],
-            text="VIRTUAL HARDWARE",
-            anchor="nw",
-            fill="#77839a",
-            font=("Arial", max(7, int(8 * scale)), "bold"),
-        )
+        w = (width - 44) / 3
 
-        profile = self.device.profile
-
-        rows = [
-            ("DISPLAY", f"{profile.screen_width} × {profile.screen_height}", "display"),
-            ("MEMORY", f"{profile.ram_mb} MB", "ram_mb"),
-            ("PROCESSOR", f"{profile.cpu_cores} cores", "cpu_cores"),
-            ("STORAGE", f"{profile.storage_mb} MB", "storage_mb"),
+        return [
+            (key, left + 18 + i * (w + 4),
+             top + 126, w, 32)
+            for i, key in enumerate(("Volume -", "Volume +", "Mute"))
         ]
 
-        row_y = 260
-        row_height = 56
+    def _draw_settings_screen(self, canvas, box, scale, screen_height):
+        left, top, width, cards, home = self._guest_settings_layout(
+            screen_height
+        )
 
-        for label, value, setting_id in rows:
-            canvas.create_rectangle(
-                *box(39, row_y, 282, 50),
-                fill="#eaf0f9",
-                outline="",
-            )
+        page = getattr(self, "_guest_settings_page", None)
 
-            canvas.create_text(
-                *box(50, row_y + 9, 0, 0)[:2],
-                text=label,
-                anchor="nw",
-                fill="#77839a",
-                font=("Arial", max(6, int(7 * scale)), "bold"),
-            )
+        canvas.create_text(
+            *box(left + 18, top + 35, 0, 0)[:2],
+            text=page or "Settings",
+            anchor="nw", fill="#263653",
+            font=("Arial", max(11, int(19 * scale)), "bold")
+        )
 
-            canvas.create_text(
-                *box(50, row_y + 29, 0, 0)[:2],
-                text=value,
-                anchor="nw",
-                fill="#263653",
-                font=("Arial", max(7, int(8 * scale)), "bold"),
-            )
-
-            for button_x, symbol in ((220, "−"), (274, "+")):
+        if page is None:
+            for label, x, y, w, h in cards:
                 canvas.create_rectangle(
-                    *box(button_x, row_y + 10, 28, 30),
-                    fill="#d4e1f5",
-                    outline="",
+                    *box(x, y, w, h),
+                    fill="#eaf0f9", outline=""
                 )
                 canvas.create_text(
-                    *box(button_x + 14, row_y + 25, 0, 0)[:2],
-                    text=symbol,
-                    fill="#315f9f",
-                    font=("Arial", max(10, int(14 * scale)), "bold"),
+                    *box(x + 10, y + h / 2, 0, 0)[:2],
+                    text=label, anchor="w", fill="#263653",
+                    font=("Arial", max(8, int(12 * scale)))
                 )
 
-            row_y += row_height
+        elif page == "Sound & Media":
+            audio = self.runtime.audio
 
-        for button_x, label, color in (
-            (39, "SAVE", "#398d70"),
-            (196, "RESET", "#d49a36"),
-        ):
-            canvas.create_rectangle(
-                *box(button_x, 500, 125, 42),
-                fill=color,
-                outline="",
-            )
             canvas.create_text(
-                *box(button_x + 62, 521, 0, 0)[:2],
-                text=label,
-                fill="white",
-                font=("Arial", max(8, int(10 * scale)), "bold"),
+                *box(left + 18, top + 82, 0, 0)[:2],
+                text=f"Media volume: {audio.volume}%",
+                anchor="w", fill="#263653",
+                font=("Arial", -max(1, int(13 * scale)), "bold")
             )
 
-        self._draw_home_button(canvas, box, scale, screen_height)
+            bar_width = width - 36
+
+            canvas.create_rectangle(
+                *box(left + 18, top + 101, bar_width, 12),
+                fill="#dce3ee", outline=""
+            )
+
+            canvas.create_rectangle(
+                *box(left + 18, top + 101,
+                     bar_width * audio.volume / 100, 12),
+                fill="#8b5cf6", outline=""
+            )
+
+            for key, x, y, w, h in self._guest_sound_controls(
+                screen_height
+            ):
+                title = (
+                    "Unmute" if key == "Mute" and audio.muted
+                    else key
+                )
+
+                canvas.create_rectangle(
+                    *box(x, y, w, h),
+                    fill="#435675", outline=""
+                )
+
+                canvas.create_text(
+                    *box(x + w / 2, y + h / 2, 0, 0)[:2],
+                    text=title, fill="white",
+                    font=("Arial", -max(1, int(10 * scale)))
+                )
+
+            canvas.create_text(
+                *box(left + 18, top + 181, 0, 0)[:2],
+                text="Music player: " + audio.state.title(),
+                anchor="w", fill="#263653",
+                font=("Arial", -max(1, int(12 * scale)))
+            )
+
+        elif page == "Network & Internet":
+            for key, label, enabled, x, y, w, h in (
+                self._guest_network_controls(screen_height)
+            ):
+                canvas.create_rectangle(
+                    *box(x, y, w, h),
+                    fill="#eaf0f9", outline=""
+                )
+                canvas.create_text(
+                    *box(x + 10, y + h / 2, 0, 0)[:2],
+                    text=label, anchor="w", fill="#263653",
+                    font=("Arial", max(8, int(12 * scale)))
+                )
+                canvas.create_rectangle(
+                    *box(x + w - 48, y + 8, 38, 22),
+                    fill="#398d70" if enabled else "#8993a4",
+                    outline=""
+                )
+                canvas.create_text(
+                    *box(x + w - 29, y + 19, 0, 0)[:2],
+                    text="ON" if enabled else "OFF",
+                    fill="white",
+                    font=("Arial", max(7, int(9 * scale)), "bold")
+                )
+
+        else:
+            info = self.runtime.get_device_information(
+                self.device.profile
+            )
+
+            details = {
+                "About Device": [
+                    info["os_name"],
+                    "Version: " + info["os_version"],
+                    info["device_name"],
+                    info["device_type"],
+                    info["resolution"],
+                    info["memory"],
+                    info["cpu"],
+                ],
+                "Apps": [
+                    f"{len(self.runtime.get_available_apps())} available apps",
+                    "App management integration pending."
+                ],
+                "Storage": [
+                    "Profile capacity: " + info["storage"],
+                    "Storage usage integration pending."
+                ],
+                "System": [
+                    info["os_name"],
+                    "Version: " + info["os_version"],
+                    "Software updates not yet available."
+                ],
+            }
+
+            lines = details.get(page, [
+                "Runtime service not yet available."
+            ])
+
+            canvas.create_text(
+                *box(left + 18, top + 76, 0, 0)[:2],
+                text=chr(10).join(lines),
+                width=max(100, int((width - 36) * scale)),
+                anchor="nw", fill="#263653",
+                font=("Arial", max(9, int(13 * scale)))
+            )
+
+        x, y, w, h = home
+        canvas.create_rectangle(
+            *box(x, y, w, h), fill="#3978d4", outline=""
+        )
+        canvas.create_text(
+            *box(x + w / 2, y + h / 2, 0, 0)[:2],
+            text="BACK" if page else "HOME",
+            fill="white",
+            font=("Arial", max(9, int(11 * scale)), "bold")
+        )
+
+    def _handle_guest_settings_tap(self, x, y, screen_height):
+        _, _, _, cards, home = self._guest_settings_layout(
+            screen_height
+        )
+
+        page = getattr(self, "_guest_settings_page", None)
+        bx, by, bw, bh = home
+
+        if bx <= x <= bx + bw and by <= y <= by + bh:
+            if page:
+                self._guest_settings_page = None
+            else:
+                self.runtime.go_home()
+
+            self._draw_device()
+            return
+
+
+        if page == "Sound & Media":
+            for key, bx, by, bw, bh in self._guest_sound_controls(
+                screen_height
+            ):
+                if bx <= x <= bx + bw and by <= y <= by + bh:
+                    if key == "Volume -":
+                        self._change_media_volume(-1)
+                    elif key == "Volume +":
+                        self._change_media_volume(1)
+                    else:
+                        self._toggle_media_mute()
+
+                    return
+
+        if page == "Network & Internet":
+            network = self.runtime.network
+
+            for key, label, enabled, bx, by, bw, bh in (
+                self._guest_network_controls(screen_height)
+            ):
+                if bx <= x <= bx + bw and by <= y <= by + bh:
+                    if key == "airplane":
+                        network.set_airplane_mode(not enabled)
+                    elif not network.airplane_mode:
+                        network.set_wifi(not enabled)
+
+                    self._draw_device()
+                    return
+
+        if page is None:
+            for label, bx, by, bw, bh in cards:
+                if bx <= x <= bx + bw and by <= y <= by + bh:
+                    self._guest_settings_page = label
+                    self._draw_device()
+                    return
+
 
     def _format_device_specs(self):
         profile = self.device.profile
@@ -2550,6 +3335,82 @@ class DeviceWindow:
                 str(error),
                 parent=self.root,
             )
+
+
+    def _build_hardware_toolbar(self):
+        bar = tk.Frame(self.root, bg="#263653")
+        bar.pack(fill="x", padx=20, pady=(0, 4))
+
+        tk.Label(
+            bar, text="SIMULATOR CONTROLS",
+            bg="#263653", fg="white",
+            font=("Arial", 9, "bold")
+        ).pack(side="left", padx=12, pady=8)
+
+        def create_menu(label):
+            button = tk.Menubutton(
+                bar, text=label,
+                bg="#354866", fg="white",
+                activebackground="#3978d4",
+                activeforeground="white",
+                relief="flat", padx=12, pady=6
+            )
+            button.pack(side="left", padx=4, pady=4)
+
+            menu = tk.Menu(button, tearoff=False)
+            button.configure(menu=menu)
+            return menu
+
+        devices = create_menu("Device Type")
+
+        for kind in (
+            "phone", "tablet", "laptop",
+            "workstation", "television", "console"
+        ):
+            devices.add_command(
+                label=kind.title(),
+                command=lambda k=kind: self._select_device_type(k)
+            )
+
+        hardware = create_menu("Hardware")
+
+        for label, setting in (
+            ("Resolution", "display"),
+            ("Memory", "ram_mb"),
+            ("CPU Cores", "cpu_cores")
+        ):
+            hardware.add_command(
+                label=f"Increase {label}",
+                command=lambda s=setting: self._adjust_setting(s, 1)
+            )
+            hardware.add_command(
+                label=f"Decrease {label}",
+                command=lambda s=setting: self._adjust_setting(s, -1)
+            )
+            hardware.add_separator()
+
+
+        hardware.add_command(
+            label="Rename Device",
+            command=self._rename_device
+        )
+
+        hardware.add_command(
+            label="Save Hardware Profile",
+            command=self._save_settings
+        )
+        hardware.add_command(
+            label="Restore Saved Profile",
+            command=self._reset_settings
+        )
+
+    def _select_device_type(self, kind):
+        self.device.profile = replace(
+            self.device.profile,
+            device_type=kind
+        )
+        self._refresh_device_information()
+        self._draw_device()
 
     def _cycle_device_type(self):
         device_types = (
@@ -2671,9 +3532,23 @@ class DeviceWindow:
             return
 
         device_type = self.form_factor_layout.device_type
-        is_phone = device_type == "phone"
+        is_phone = self._uses_portrait_phone_layout()
 
         try:
+            if (
+                screen_top <= y <= screen_top + 29
+                and x >= screen_left + screen_width * 0.55
+            ):
+                self._quick_panel_open = not getattr(
+                    self, "_quick_panel_open", False
+                )
+                self._draw_device()
+                return
+
+            if getattr(self, "_quick_panel_open", False):
+                self._handle_quick_controls(x, y, screen_height)
+                return
+
             if self.runtime.state.value == "app":
                 if self.runtime.current_app == "files":
                     if is_phone:
@@ -2684,109 +3559,22 @@ class DeviceWindow:
                         )
                     return
 
+
+                if self.runtime.current_app == "music":
+                    self._handle_music_tap(x, y, screen_height)
+                    return
+
+                if self.runtime.current_app == "browser":
+                    self._handle_browser_tap(
+                        x, y, screen_height
+                    )
+                    return
+
                 if self.runtime.current_app == "settings":
-                    if not is_phone:
-                        identity_y = screen_top + 52
-                        identity_width = (screen_width - 46) / 2
-
-                        if identity_y <= y <= identity_y + 43:
-                            if x <= screen_left + 18 + identity_width:
-                                self._rename_device()
-                            else:
-                                self._cycle_device_type()
-                            return
-
-                        grid_y = identity_y + 55
-                        card_width = (screen_width - 46) / 2
-                        card_height = 48
-                        setting_ids = (
-                            "display", "memory", "cpu", "storage"
-                        )
-                        setting_map = {
-                            "display": "display",
-                            "memory": "ram_mb",
-                            "cpu": "cpu_cores",
-                            "storage": "storage_mb",
-                        }
-
-                        for index, key in enumerate(setting_ids):
-                            column = index % 2
-                            row = index // 2
-                            card_x = screen_left + 18 + column * (
-                                card_width + 10
-                            )
-                            card_y = grid_y + row * (card_height + 8)
-
-                            if (
-                                card_y + 13 <= y <= card_y + 35
-                                and card_x + card_width - 53 <= x
-                                <= card_x + card_width - 5
-                            ):
-                                direction = (
-                                    -1 if x < card_x + card_width - 27
-                                    else 1
-                                )
-                                self._adjust_setting(
-                                    setting_map[key], direction
-                                )
-                                return
-
-                        button_y = (
-                            screen_top + screen_height - 42
-                        )
-                        button_gap = 8
-                        button_width = (
-                            screen_width - 36 - 2 * button_gap
-                        ) / 3
-                        if button_y <= y <= button_y + 30:
-                            relative_x = x - (screen_left + 18)
-                            if 0 <= relative_x <= button_width:
-                                self._save_settings()
-                                return
-                            if (
-                                button_width + button_gap
-                                <= relative_x
-                                <= 2 * button_width + button_gap
-                            ):
-                                self._reset_settings()
-                                return
-                            if (
-                                2 * (button_width + button_gap)
-                                <= relative_x
-                                <= 3 * button_width + 2 * button_gap
-                            ):
-                                self.runtime.go_home()
-                                self._draw_device()
-                                return
-                        return
-
-                    # Original phone Settings controls.
-                    if 39 <= x <= 321 and 125 <= y <= 173:
-                        self._rename_device()
-                        return
-                    if 39 <= x <= 321 and 181 <= y <= 229:
-                        self._cycle_device_type()
-                        return
-
-                    row_y = 260
-                    for setting_id in (
-                        "display", "ram_mb", "cpu_cores", "storage_mb"
-                    ):
-                        if row_y + 10 <= y <= row_y + 40:
-                            if 220 <= x <= 248:
-                                self._adjust_setting(setting_id, -1)
-                                return
-                            if 274 <= x <= 302:
-                                self._adjust_setting(setting_id, 1)
-                                return
-                        row_y += 56
-
-                    if 39 <= x <= 164 and 500 <= y <= 542:
-                        self._save_settings()
-                        return
-                    if 196 <= x <= 321 and 500 <= y <= 542:
-                        self._reset_settings()
-                        return
+                    self._handle_guest_settings_tap(
+                        x, y, screen_height
+                    )
+                    return
 
                 button_y = 48 + screen_height - 85
                 if 105 <= x <= 255 and button_y <= y <= button_y + 42:
