@@ -3063,6 +3063,432 @@ class DeviceWindow:
             for i, key in enumerate(("Volume -", "Volume +", "Mute"))
         ]
 
+
+    def _update_scan_identity(self):
+        return (
+            self.device.profile.device_type,
+            self.runtime.manifest["name"],
+            self.runtime.manifest["version"],
+        )
+
+    def _system_update_layout(self, screen_height):
+        left, top, width, _, home = self._guest_settings_layout(
+            screen_height
+        )
+
+        check = (left + 18, top + 85, width - 36, 32)
+
+        button_width = (width - 44) / 2
+
+        install = (
+            left + 18,
+            home[1] - 38,
+            button_width,
+            30
+        )
+
+        recovery = (
+            left + 26 + button_width,
+            home[1] - 38,
+            button_width,
+            30
+        )
+
+        return left, top, width, check, install, recovery
+
+    def _check_virtual_updates(self):
+        from vdl.runtime.updates import discover_updates
+
+        self._update_scan_result = discover_updates(
+            self.runtime.os_directory,
+            self.runtime.manifest,
+            self.device.profile.device_type
+        )
+
+        self._update_scan_key = self._update_scan_identity()
+
+        self._draw_device()
+
+    def _draw_system_update_page(
+        self, canvas, box, scale, screen_height
+    ):
+        left, top, width, check, install, recovery = self._system_update_layout(
+            screen_height
+        )
+
+        def label(x, y, value, size=12, color="#263653",
+                  bold=False, anchor="w"):
+
+            font = ("Arial", -max(1, int(size * scale)))
+
+            if bold:
+                font += ("bold",)
+
+            canvas.create_text(
+                *box(x, y, 0, 0)[:2],
+                text=value,
+                anchor=anchor,
+                fill=color,
+                font=font
+            )
+
+        version = self.runtime.manifest["version"]
+
+        label(
+            left + 18, top + 68,
+            f"Installed version: {version}",
+            12, bold=True
+        )
+
+        x, y, w, h = check
+
+        canvas.create_rectangle(
+            *box(x, y, w, h),
+            fill="#3978d4", outline=""
+        )
+
+        label(
+            x + w / 2, y + h / 2,
+            "Check for Updates",
+            12, "white", True, "center"
+        )
+
+        result = getattr(self, "_update_scan_result", None)
+
+        if getattr(self, "_update_scan_key", None) != (
+            self._update_scan_identity()
+        ):
+            result = None
+
+        if result is None:
+            label(
+                left + 18, top + 139,
+                "Check for local software updates.",
+                11
+            )
+
+        elif not result["available"]:
+            label(
+                left + 18, top + 139,
+                "No compatible updates available.",
+                11
+            )
+
+            if result["rejected"]:
+                label(
+                    left + 18, top + 160,
+                    f'{len(result["rejected"])} package(s) skipped.',
+                    10
+                )
+
+        else:
+            metadata = result["available"][0]["metadata"]
+
+            label(
+                left + 18, top + 139,
+                f'Update available: {metadata["to_version"]}',
+                14, "#398d70", True
+            )
+
+            label(
+                left + 18, top + 160,
+                "Release notes:", 11, bold=True
+            )
+
+            notes = metadata["release_notes"][:160]
+
+            canvas.create_text(
+                *box(left + 18, top + 176, 0, 0)[:2],
+                text=notes or "No release notes.",
+                width=max(1, int((width - 36) * scale)),
+                anchor="nw", fill="#263653",
+                font=("Arial", -max(1, int(11 * scale)))
+            )
+
+            bx, by, bw, bh = install
+
+            canvas.create_rectangle(
+                *box(bx, by, bw, bh),
+                fill="#398d70", outline=""
+            )
+
+            label(
+                bx + bw / 2, by + bh / 2,
+                "Install Update",
+                12, "white", True, "center"
+            )
+
+
+        bx, by, bw, bh = recovery
+
+        canvas.create_rectangle(
+            *box(bx, by, bw, bh),
+            fill="#435675", outline=""
+        )
+
+        label(
+            bx + bw / 2, by + bh / 2,
+            "Recovery",
+            12, "white", True, "center"
+        )
+
+    def _handle_system_update_tap(self, x, y, screen_height):
+        _, _, _, check, install, recovery = self._system_update_layout(
+            screen_height
+        )
+
+        bx, by, bw, bh = check
+
+        if bx <= x <= bx + bw and by <= y <= by + bh:
+            self._check_virtual_updates()
+            return
+
+        bx, by, bw, bh = recovery
+
+        if bx <= x <= bx + bw and by <= y <= by + bh:
+            self._restore_previous_os()
+            return
+
+        bx, by, bw, bh = install
+
+        if bx <= x <= bx + bw and by <= y <= by + bh:
+            if getattr(self, "_update_scan_key", None) != (
+                self._update_scan_identity()
+            ):
+                return
+
+            result = getattr(self, "_update_scan_result", None)
+
+            if result and result["available"]:
+                self._install_virtual_update(
+                    result["available"][0]
+                )
+
+    def _stop_for_system_update(self):
+        if self.device.state.value != "stopped":
+            self.manager.stop(self.device.device_id)
+
+        if self.runtime.state.value != "off":
+            self.runtime.shutdown()
+
+        self._resume_music_on_resume = False
+        self._quick_panel_open = False
+
+        self._update_status()
+        self._draw_device()
+
+    def _start_after_system_update(self):
+        self.runtime.reload_installed_os()
+        self.runtime.boot()
+        self.manager.start(self.device.device_id)
+
+        self._guest_settings_page = None
+        self._update_scan_result = None
+        self._quick_panel_open = False
+
+        self._update_status()
+        self._draw_device()
+
+
+    def _restore_previous_os(self):
+        from vdl.runtime.updates import (
+            list_recovery_versions,
+            rollback_update,
+            recover_interrupted_install,
+        )
+
+        runtime = self.runtime
+
+        backups = list_recovery_versions(
+            runtime.os_directory,
+            runtime.runtime_environment
+        )
+
+        if not backups:
+            messagebox.showinfo(
+                "OS Recovery",
+                "No previous OS versions are available.",
+                parent=self.root
+            )
+            return
+
+        previous = backups[0]
+
+        approved = messagebox.askyesno(
+            "Restore Previous OS",
+            f'Restore OS version {previous["version"]}?'
+            + chr(10) + chr(10)
+            + "The virtual device will restart. "
+            + "Your virtual files and applications will be preserved.",
+            parent=self.root
+        )
+
+        if not approved:
+            return
+
+        newer_backup = None
+
+        try:
+            self._stop_for_system_update()
+
+            newer_backup = rollback_update(
+                runtime.os_directory,
+                previous["path"],
+                runtime.runtime_environment
+            )
+
+            self._start_after_system_update()
+
+        except Exception as error:
+            try:
+                self._stop_for_system_update()
+
+                if newer_backup is not None:
+                    rollback_update(
+                        runtime.os_directory,
+                        newer_backup,
+                        runtime.runtime_environment
+                    )
+                else:
+                    recover_interrupted_install(
+                        runtime.os_directory,
+                        runtime.runtime_environment
+                    )
+
+                self._start_after_system_update()
+
+            except Exception as recovery_error:
+                messagebox.showerror(
+                    "Recovery failed",
+                    str(recovery_error),
+                    parent=self.root
+                )
+                return
+
+            messagebox.showerror(
+                "Could not restore OS",
+                str(error),
+                parent=self.root
+            )
+            return
+
+        messagebox.showinfo(
+            "Recovery Complete",
+            "Installed OS: " + runtime.manifest["version"],
+            parent=self.root
+        )
+
+    def _install_virtual_update(self, candidate):
+        from vdl.runtime.updates import (
+            install_update,
+            rollback_update,
+            recover_interrupted_install,
+        )
+
+        runtime = self.runtime
+        package = candidate["path"]
+        expected = candidate["metadata"]
+
+        approved = messagebox.askyesno(
+            "Install Software Update",
+            f'Install OS version {expected["to_version"]}?'
+            + chr(10) + chr(10)
+            + "The virtual device will restart."
+            + chr(10)
+            + "Your virtual applications and files will be preserved."
+            + chr(10) + chr(10)
+            + "Only install updates from sources you trust.",
+            parent=self.root
+        )
+
+        if not approved:
+            return
+
+        backup = None
+
+        try:
+            self._stop_for_system_update()
+
+            metadata, backup = install_update(
+                package,
+                runtime.os_directory,
+                self.device.profile.device_type,
+                runtime.runtime_environment,
+                expected_metadata=expected
+            )
+
+            self._start_after_system_update()
+
+        except Exception as error:
+            try:
+                self._stop_for_system_update()
+
+                if backup is not None:
+                    rollback_update(
+                        runtime.os_directory,
+                        backup,
+                        runtime.runtime_environment
+                    )
+
+                else:
+                    recover_interrupted_install(
+                        runtime.os_directory,
+                        runtime.runtime_environment
+                    )
+
+                self._start_after_system_update()
+
+                messagebox.showerror(
+                    "Update failed",
+                    str(error) + chr(10)
+                    + "Current installed version: "
+                    + runtime.manifest["version"],
+                    parent=self.root
+                )
+
+            except Exception as recovery_error:
+                messagebox.showerror(
+                    "Update recovery required",
+                    str(error) + chr(10)
+                    + "Recovery error: " + str(recovery_error),
+                    parent=self.root
+                )
+
+            return
+
+        archive_note = ""
+
+        try:
+            applied = package.parent / "applied"
+
+            if applied.is_symlink():
+                raise ValueError("Invalid update archive directory.")
+
+            applied.mkdir(exist_ok=True)
+
+            target = applied / package.name
+
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("Archived package already exists.")
+
+            package.rename(target)
+
+        except (OSError, ValueError) as error:
+            archive_note = (
+                chr(10) + "Package remains in the update inbox: "
+                + str(error)
+            )
+
+        messagebox.showinfo(
+            "Software Update Complete",
+            f'Installed OS version {metadata["to_version"]}.'
+            + chr(10)
+            + "Your virtual device has restarted."
+            + archive_note,
+            parent=self.root
+        )
+
+
     def _draw_settings_screen(self, canvas, box, scale, screen_height):
         left, top, width, cards, home = self._guest_settings_layout(
             screen_height
@@ -3163,6 +3589,11 @@ class DeviceWindow:
                     font=("Arial", max(7, int(9 * scale)), "bold")
                 )
 
+        elif page == "System":
+            self._draw_system_update_page(
+                canvas, box, scale, screen_height
+            )
+
         else:
             info = self.runtime.get_device_information(
                 self.device.profile
@@ -3262,6 +3693,12 @@ class DeviceWindow:
 
                     self._draw_device()
                     return
+
+        if page == "System":
+            self._handle_system_update_tap(
+                x, y, screen_height
+            )
+            return
 
         if page is None:
             for label, bx, by, bw, bh in cards:

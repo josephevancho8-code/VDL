@@ -102,6 +102,23 @@ class StudioWindow:
             menu=transfer_menu
         )
 
+        updates_menu = tk.Menu(menubar, tearoff=False)
+
+        updates_menu.add_command(
+            label="Build OS Update",
+            command=self.build_os_update
+        )
+
+        updates_menu.add_command(
+            label="Push OS Update",
+            command=self.push_os_update
+        )
+
+        menubar.add_cascade(
+            label="OS Updates",
+            menu=updates_menu
+        )
+
         self.window.configure(menu=menubar)
         toolbar = tk.Frame(self.window, bg="#202938", highlightthickness=1,
                            highlightbackground="#303c50")
@@ -1393,6 +1410,201 @@ class StudioWindow:
                 parent=self.window
             )
 
+
+    def build_os_update(self):
+        import json
+
+        from vdl.devices.profiles import DEVICE_TYPES
+
+        from vdl.runtime.updates import (
+            build_update,
+            update_inbox,
+            version_parts,
+        )
+
+        try:
+            if self.worker_running:
+                raise ValueError("Wait for the current build to finish.")
+
+            if self.device_window is None:
+                raise ValueError("No virtual device connected.")
+
+            if self.current_file is not None:
+                path = self._safe_path(
+                    self.project_root / self.current_file
+                )
+
+                if self.editor.get("1.0", "end-1c") != path.read_text(
+                    encoding="utf-8"
+                ):
+                    raise ValueError("Save your editor changes first.")
+
+            runtime = self.device_window.runtime
+
+            source_manifest = json.loads(
+                self._safe_path(
+                    self.project_root / "manifest.json"
+                ).read_text(encoding="utf-8")
+            )
+
+            if source_manifest["name"] != runtime.manifest["name"]:
+                raise ValueError(
+                    "Source project does not match the installed OS."
+                )
+
+            current_version = runtime.manifest["version"]
+            new_version = source_manifest["version"]
+
+            if version_parts(new_version) <= version_parts(current_version):
+                raise ValueError(
+                    f"Installed version: {current_version}\n"
+                    f"Source version: {new_version}\n\n"
+                    "Increase the OS version in manifest.json first."
+                )
+
+            targets = simpledialog.askstring(
+                "Target Devices",
+                "Enter compatible device types, separated by commas:\n"
+                "phone, tablet, laptop, workstation, television, console",
+                initialvalue=self.device.profile.device_type,
+                parent=self.window
+            )
+
+            if targets is None:
+                return
+
+            devices = sorted(set(
+                item.strip().lower()
+                for item in targets.split(",")
+                if item.strip()
+            ))
+
+            if not devices or any(
+                kind not in DEVICE_TYPES for kind in devices
+            ):
+                raise ValueError("Invalid target device types.")
+
+            notes = simpledialog.askstring(
+                "Release Notes",
+                "Describe the changes in this update:",
+                parent=self.window
+            )
+
+            if notes is None:
+                return
+
+            inbox = update_inbox(runtime.os_directory)
+
+            destination = inbox / (
+                f"update-{current_version}-to-{new_version}-"
+                + "-".join(devices)
+                + ".vdlupdate"
+            )
+
+            package = build_update(
+                self.project_root,
+                destination,
+                current_version,
+                devices,
+                notes
+            )
+
+            self._log(f"OS update built: {package}")
+            self._log("Update delivered to virtual device inbox.")
+
+            messagebox.showinfo(
+                "OS Update Ready",
+                f"Update {new_version} built successfully.\n\n"
+                f"Targets: {', '.join(devices)}\n\n"
+                f"Package:\n{package}\n\n"
+                "The installed OS has not been changed.",
+                parent=self.window
+            )
+
+        except (
+            OSError, ValueError, KeyError,
+            RuntimeError, ProjectManagerError
+        ) as error:
+            messagebox.showerror(
+                "Update build failed",
+                str(error),
+                parent=self.window
+            )
+
+    def push_os_update(self):
+        """Deliver an external update to the connected device."""
+
+        from vdl.runtime.updates import (
+            deliver_update,
+            update_inbox,
+        )
+
+        try:
+            if self.worker_running:
+                raise ValueError(
+                    "Wait for the current operation to finish."
+                )
+
+            if self.device_window is None:
+                raise ValueError(
+                    "No virtual device connected."
+                )
+
+            runtime = self.device_window.runtime
+            inbox = update_inbox(runtime.os_directory)
+
+            initial = inbox / "applied"
+
+            if not initial.is_dir():
+                initial = inbox
+
+            filename = filedialog.askopenfilename(
+                title="Select OS Update Package",
+                initialdir=str(initial),
+                filetypes=[
+                    ("VDL OS Update", "*.vdlupdate")
+                ],
+                parent=self.window
+            )
+
+            if not filename:
+                return
+
+            if not messagebox.askyesno(
+                "Push OS Update",
+                "Deliver this package to the virtual device?\n\n"
+                "Only use packages from trusted developers.\n"
+                "The update will not install automatically.",
+                parent=self.window
+            ):
+                return
+
+            destination, metadata = deliver_update(
+                filename,
+                runtime.os_directory,
+                runtime.manifest,
+                self.device.profile.device_type
+            )
+
+            self._log(
+                f"External OS update delivered: {destination}"
+            )
+
+            messagebox.showinfo(
+                "Update Delivered",
+                f'Version {metadata["to_version"]} is ready.\n\n'
+                "Open the virtual device's Settings and "
+                "check for system updates.",
+                parent=self.window
+            )
+
+        except Exception as error:
+            messagebox.showerror(
+                "Update delivery failed",
+                str(error),
+                parent=self.window
+            )
+
     def _safe_path(self, path):
         resolved = Path(path).resolve()
 
@@ -1412,7 +1624,10 @@ class StudioWindow:
             and path.suffix in {".py", ".md", ".json", ".txt"}
             and path.relative_to(self.project_root).parts[0] != "build"
             and "__pycache__" not in path.parts
-            and not any(part.startswith(".") for part in path.parts)
+            and not any(
+                part.startswith(".")
+                for part in path.relative_to(self.project_root).parts
+            )
         )
 
         self.files = files

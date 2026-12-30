@@ -9,6 +9,7 @@ from vdl.devices.profiles import (
 from vdl.core.lifecycle import DeviceLifecycleManager
 from vdl.runtime.engine import OSRuntime
 from vdl.runtime.environment import RuntimeEnvironment
+from vdl.runtime.os_installation import initialize_installed_os
 from vdl.storage.manager import StorageManager
 from vdl.paths import DATA_ROOT, WORKSPACE_ROOT, initialize_user_workspace
 
@@ -45,10 +46,18 @@ def create_session():
         device.profile.storage_mb,
     )
 
-    runtime = OSRuntime(
+    environment = RuntimeEnvironment()
+
+    installed_os = initialize_installed_os(
         WORKSPACE_ROOT / "os",
+        DATA_ROOT / "virtual-os" / device.device_id / "installed",
+        runtime_environment=environment,
+    )
+
+    runtime = OSRuntime(
+        installed_os,
         storage_manager=storage_manager,
-        runtime_environment=RuntimeEnvironment(),
+        runtime_environment=environment,
     )
 
     return lifecycle_manager, device, runtime, profile_manager

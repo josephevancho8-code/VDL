@@ -150,6 +150,15 @@ class OSRuntime:
 
         self.manifest = manifest
 
+    def reload_installed_os(self):
+        if self.state != OSState.OFF:
+            raise OSRuntimeError(
+                "Stop the virtual OS before reloading its installation."
+            )
+
+        self._load_manifest()
+        self.application_manager = None
+
     def boot(self):
         if self.state != OSState.OFF:
             raise OSRuntimeError(
