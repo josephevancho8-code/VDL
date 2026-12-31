@@ -33,6 +33,26 @@ jobs:
         run: |
           .venv/bin/python -m unittest discover -s tests -q
 
+      - name: Remove unused Qt components
+        run: |
+          QT_ROOT="$(.venv/bin/python -c 'import PySide6; from pathlib import Path; print(Path(PySide6.__file__).parent / "Qt")')"
+
+          UNUSED="$(mktemp -d "$RUNNER_TEMP/vdl-qt-unused.XXXXXX")"
+
+          for ITEM in \
+            qml \
+            plugins/qmltooling \
+            plugins/platforminputcontexts/libqtvirtualkeyboardplugin.dylib
+          do
+            if [ -e "$QT_ROOT/$ITEM" ]; then
+              mkdir -p "$UNUSED/$(dirname "$ITEM")"
+              mv "$QT_ROOT/$ITEM" "$UNUSED/$ITEM"
+              echo "Excluded: $ITEM"
+            fi
+          done
+
+          mkdir -p "$QT_ROOT/qml"
+
       - name: Build Mac application
         run: |
           bash packaging/build_macos.sh
@@ -41,6 +61,27 @@ jobs:
         run: |
           APP="release/macos-arm64/dist/VDL.app"
           codesign --verify --deep --strict "$APP"
+
+      - name: Inspect bundled libraries
+        run: |
+          OUT="release/macos-arm64"
+          APP="$OUT/dist/VDL.app"
+
+          find "$APP" -name '*.framework' \
+            | sort > "$OUT/bundled-frameworks.txt"
+
+          cat "$OUT/bundled-frameworks.txt"
+
+          if grep -E '/Qt(Charts|Graphs|Quick3D|QuickTimeline|VirtualKeyboard|DataVisualization)[^/]*[.]framework$' "$OUT/bundled-frameworks.txt"; then
+            echo "ERROR: Unused Qt frameworks remain."
+            exit 1
+          fi
+
+          find "$APP" \
+            \( -name '*.dylib' -o -name '*.so' \) \
+            | sort > "$OUT/bundled-libraries.txt"
+
+          echo "PASS: Unused framework check"
 
       - name: Build disk image
         run: |
@@ -76,4 +117,5 @@ jobs:
             release/macos-arm64/*.dmg
             release/macos-arm64/*.sha256
             release/macos-arm64/*-versions.txt
+            release/macos-arm64/bundled-*.txt
           if-no-files-found: error
