@@ -115,6 +115,7 @@ jobs:
           name: VDL-2.0.0-macOS-arm64
           path: |
             release/macos-arm64/*.dmg
+            release/macos-arm64/*.zip
             release/macos-arm64/*.sha256
             release/macos-arm64/*-versions.txt
             release/macos-arm64/bundled-*.txt
