@@ -108,7 +108,7 @@ native Apple audio technology.
 
 ## Installing VDL
 
-Download the appropriate package from the GitHub Releases page.
+Download the Linux installer or follow the macOS source installation instructions.
 
 ### Linux — Debian and Ubuntu
 
@@ -129,17 +129,22 @@ Additional Linux distributions will be validated in future releases.
 
 ### macOS — Apple Silicon
 
-Open:
+VDL is currently available as a source installation for macOS.
+The standalone DMG is pending packaging and third-party license review.
 
-    VDL-2.0.0-macOS-arm64.dmg
+With Homebrew installed, run:
 
-Drag VDL into Applications.
+    brew install python@3.12 python-tk@3.12
+    git clone --branch v2-development https://github.com/josephevancho8-code/VDL.git
+    cd VDL
+    "$(brew --prefix python@3.12)/bin/python3.12" -m venv .venv
+    .venv/bin/python -m pip install -r packaging/requirements-macos-build.txt
+    .venv/bin/python -m vdl.main --qt
 
-The initial macOS release candidate targets Apple Silicon. Intel Mac
-compatibility has not yet been tested.
+Tested from source on Apple Silicon.
 
-The Mac installer is locally ad-hoc signed and is not yet notarized by Apple.
-Some downloaded builds may be blocked by macOS security checks.
+Browser fullscreen and orientation changes remain known limitations.
+Intel Mac compatibility has not yet been tested.
 
 ### Windows
 
