@@ -104,6 +104,10 @@ def build_update(
         (project / "manifest.json").read_text(encoding="utf-8")
     )
 
+    from vdl.runtime.guest_ui import load_guest_ui
+
+    load_guest_ui(project, manifest)
+
     with tempfile.TemporaryDirectory() as folder:
         payload = Path(folder) / "system.vdlproject"
 

@@ -663,6 +663,11 @@ class DeviceWindow:
                 self._draw_app_screen(
                     canvas, box, scale, screen_height
                 )
+            elif getattr(self.runtime, "guest_ui", None):
+                from vdl.display.guest_ui import draw_guest_home
+
+                draw_guest_home(self, canvas, box, scale)
+
             else:
                 if self._uses_portrait_phone_layout():
                     self._draw_home_screen(
@@ -1648,6 +1653,14 @@ class DeviceWindow:
 
         screen = self.runtime.current_screen
         if screen is None:
+            return
+
+        guest_ui = getattr(self.runtime, "guest_ui", None)
+
+        if guest_ui and self.runtime.current_app in guest_ui["apps"]:
+            from vdl.display.guest_ui import draw_guest_app
+
+            draw_guest_app(self, canvas, box, scale)
             return
 
         if self.runtime.current_app == "music":
@@ -4162,6 +4175,15 @@ class DeviceWindow:
                 return
 
             if self.runtime.state.value == "app":
+                guest_ui = getattr(self.runtime, "guest_ui", None)
+
+                if guest_ui and self.runtime.current_app in guest_ui["apps"]:
+                    from vdl.display.guest_ui import handle_guest_app_tap
+
+                    handle_guest_app_tap(self, x, y)
+                    self._draw_device()
+                    return
+
                 if self.runtime.current_app == "files":
                     if is_phone:
                         self._handle_files_tap(x, y, screen_height)
@@ -4195,6 +4217,13 @@ class DeviceWindow:
                 return
 
             if self.runtime.state.value != "home":
+                return
+
+            if getattr(self.runtime, "guest_ui", None):
+                from vdl.display.guest_ui import handle_guest_home_tap
+
+                handle_guest_home_tap(self, x, y)
+                self._draw_device()
                 return
 
             apps = self.runtime.get_available_apps()

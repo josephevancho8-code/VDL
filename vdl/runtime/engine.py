@@ -148,7 +148,12 @@ class OSRuntime:
                     "; ".join(dependencies["errors"])
                 )
 
+        from vdl.runtime.guest_ui import load_guest_ui
+
+        guest_ui = load_guest_ui(self.os_directory, manifest)
+
         self.manifest = manifest
+        self.guest_ui = guest_ui
 
     def reload_installed_os(self):
         if self.state != OSState.OFF:

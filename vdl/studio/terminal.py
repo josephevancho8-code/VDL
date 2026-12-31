@@ -106,6 +106,8 @@ class ControlledTerminal:
                     "  open <file>          Open a file in the editor\n"
                     "  save                 Save the active editor file\n"
                     "  refresh              Refresh Source Explorer\n"
+                    "  ui-init              Create an editable OS UI\n"
+                    "  ui-check             Validate the OS UI\n"
                     "  newfile <file>       Create a source file\n"
                     "  mkdir <folder>       Create a folder\n"
                     "  touch <file>         Create an empty file\n"
@@ -115,6 +117,38 @@ class ControlledTerminal:
                     "Paths are restricted to the VDL repository. "
                     "Host shell commands are not supported."
                 )
+
+            if name in ("ui-init", "ui-check"):
+                self._require_count(args, 0, name)
+
+                from vdl.runtime.guest_ui import (
+                    initialize_guest_ui,
+                    load_guest_ui,
+                )
+
+                try:
+                    if name == "ui-init":
+                        path, created = initialize_guest_ui(
+                            self.project_root
+                        )
+
+                        if self.refresh_callback:
+                            self.refresh_callback()
+
+                        if created:
+                            return "Created ui.json. Open it in Studio."
+
+                        return "ui.json already exists; not overwritten."
+
+                    definition = load_guest_ui(self.project_root)
+
+                    if definition is None:
+                        return "No UI definition. Use ui-init first."
+
+                    return "PASS: Guest UI definition is valid."
+
+                except Exception as error:
+                    raise TerminalError(str(error)) from error
 
             if name == "clear":
                 self._require_count(args, 0, "clear")

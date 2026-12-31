@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "home": {
+        "title": "VDL Virtual OS",
+        "subtitle": "Welcome to your virtual device",
+        "background": "#E9EFF8",
+        "foreground": "#263653",
+        "secondary": "#65738A",
+        "accent": "#3978D4",
+        "columns_portrait": 3,
+        "columns_landscape": 4
+    },
+    "apps": {}
+}
