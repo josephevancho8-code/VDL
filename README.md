@@ -4,7 +4,7 @@
 
 Developed by **Dovely Solutions Tech**. Innovation without limitations.
 
-[Official website](https://dovelysolutionstech.com) · [Download VDL 2.0.0](https://github.com/josephevancho8-code/VDL/releases/tag/2.0.0) · [Documentation](https://github.com/josephevancho8-code/VDL/blob/2.0.0/README.md) · [Roadmap](https://github.com/josephevancho8-code/VDL/blob/2.0.0/ROADMAP.md) · [Report an issue](https://github.com/josephevancho8-code/VDL/issues)
+[Official website](https://dovelysolutionstech.com) · [Download VDL 2.0.0](https://github.com/josephevancho8-code/VDL/releases/tag/2.0.0) · [Getting Started](GETTING_STARTED.md) · [Release Documentation](https://github.com/josephevancho8-code/VDL/blob/2.0.0/README.md) · [Roadmap](https://github.com/josephevancho8-code/VDL/blob/2.0.0/ROADMAP.md) · [Report an issue](https://github.com/josephevancho8-code/VDL/issues)
 
 VDL is a lightweight virtual device simulator and integrated development environment for building, testing and sharing virtual operating systems and applications. It is designed for game developers, modders, students, independent creators and hobbyists who want to experiment with virtual device experiences without requiring expensive hardware.
 
