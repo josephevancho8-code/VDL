@@ -1,6 +1,6 @@
 # VDL — Virtual Device Lab
 
-## Version 2.0.0 Release Candidate 1
+## Version 2.0.0
 
 Developed by Dovely Solutions.
 
@@ -114,7 +114,7 @@ Download the Linux installer or follow the macOS source installation instruction
 
 Install the provided Debian package:
 
-    sudo apt install ./VDL-2.0.0-rc1-linux-all.deb
+    sudo apt install ./VDL-2.0.0-linux-all.deb
 
 Launch VDL from your application menu or run:
 
@@ -172,10 +172,10 @@ From a compatible development environment:
 
     python3 -m unittest discover -s tests -q
 
-The development milestone reached 254 passing regression tests.
+The installed Linux V2.0 candidate passed its regression suite.
 
 See CHANGELOG.md for the release history and ROADMAP.md for planned
-development through V3.
+development through V4.
 
 ## License and ownership
 
@@ -199,3 +199,34 @@ and people interested in virtual device development.
 
 VDL is being developed to give creators an opportunity to build,
 experiment, learn and share without requiring expensive development setups.
+
+
+## Editable virtual OS interfaces
+
+Open a virtual OS project in Studio.
+
+Use the VDL Terminal:
+
+    ui-init
+    ui-check
+
+Edit ui.json and manifest.json using the Source Explorer.
+Save your changes, validate the UI, increase the OS version,
+and build an update through the OS Updates menu.
+
+Install the update through guest Settings.
+
+Native Settings, Files, Browser and Music interfaces remain
+runtime-managed in this version.
+
+## Backup and recovery
+
+Before upgrading VDL, save your work and create a verified
+backup through the simulator Backup Manager.
+
+Recovery extracts data into a new directory.
+
+External projects require separate backups.
+
+The Linux upgrade from RC1 to V2.0 was successfully tested
+without changes to managed user data or Studio configuration.

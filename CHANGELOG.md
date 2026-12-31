@@ -1,5 +1,17 @@
 # VDL Changelog
 
+## V2.0.0 — Portable computing platform
+
+- Editable guest OS interfaces and custom application screens.
+- New ui-init and ui-check terminal commands.
+- Guest UI validation and responsive layouts.
+- Verified user backups and non-destructive recovery.
+- Successful Ubuntu upgrade data preservation test.
+- Installed Linux V2.0 regression testing.
+- macOS source support.
+- macOS installer pending final distribution review.
+
+
 ## V2.0.0 RC1 — Initial cross-platform release candidate
 
 ### Portable computing foundation
