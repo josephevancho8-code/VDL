@@ -168,3 +168,10 @@ class AudioService:
             "duration": duration,
             "error": self.error,
         }
+
+
+# Select the native backend without changing the guest OS API.
+import sys
+
+if sys.platform == "darwin":
+    from vdl.runtime.mac_audio import MacAudioService as AudioService

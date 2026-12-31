@@ -1,0 +1,79 @@
+name: VDL macOS Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - v2-development
+    paths:
+      - '.github/workflows/build-macos.yml'
+      - 'packaging/**'
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout VDL
+        uses: actions/checkout@v4
+
+      - name: Prepare Python
+        run: |
+          brew install python@3.12 python-tk@3.12
+          "$(brew --prefix python@3.12)/bin/python3.12" -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r packaging/requirements-macos-build.txt
+          .venv/bin/python -c "import tkinter, PySide6"
+
+      - name: Run regression tests
+        run: |
+          .venv/bin/python -m unittest discover -s tests -q
+
+      - name: Build Mac application
+        run: |
+          bash packaging/build_macos.sh
+
+      - name: Verify application
+        run: |
+          APP="release/macos-arm64/dist/VDL.app"
+          codesign --verify --deep --strict "$APP"
+
+      - name: Build disk image
+        run: |
+          bash packaging/build_dmg.sh
+
+      - name: Record dependency versions
+        run: |
+          OUT="release/macos-arm64"
+          .venv/bin/python -m pip freeze > "$OUT/dependency-versions.txt"
+          .venv/bin/python - <<'PY' > "$OUT/runtime-versions.txt"
+          import sys
+          import tkinter
+          import PySide6
+          from PySide6.QtCore import qVersion
+          from PySide6 import QtWebEngineCore
+
+          print(sys.version)
+          print("Tk:", tkinter.TkVersion)
+          print("PySide6:", PySide6.__version__)
+          print("Qt:", qVersion())
+
+          for name in ("qWebEngineVersion", "qWebEngineChromiumVersion"):
+              function = getattr(QtWebEngineCore, name, None)
+              if function:
+                  print(name, function())
+          PY
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: VDL-2.0.0-macOS-arm64
+          path: |
+            release/macos-arm64/*.dmg
+            release/macos-arm64/*.sha256
+            release/macos-arm64/*-versions.txt
+          if-no-files-found: error

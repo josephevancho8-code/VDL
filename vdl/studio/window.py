@@ -16,6 +16,7 @@ from vdl.studio.artifacts import ArtifactManager, ArtifactManagerError
 from vdl.studio.package_builder import PackageBuilder
 from vdl.studio.terminal_window import TerminalWindow
 from vdl.paths import APP_ROOT, WORKSPACE_ROOT
+from vdl.runtime.task_runner import module_command
 
 
 class StudioWindow:
@@ -126,6 +127,51 @@ class StudioWindow:
         )
 
         self.window.configure(menu=menubar)
+
+        controls = tk.Frame(
+            self.window,
+            bg="#202938",
+            highlightthickness=1,
+            highlightbackground="#303c50"
+        )
+
+        controls.pack(fill="x", padx=12, pady=(8, 0))
+
+        groups = (
+            ("Project Transfer", (
+                ("Export Project", self.export_portable_project),
+                ("Import Project", self.import_portable_project),
+                ("Compatibility", self.check_project_compatibility),
+                ("Manage Deps", self.manage_dependencies),
+                ("Restore Deps", self.restore_project_dependencies),
+            )),
+            ("OS Updates", (
+                ("Build OS Update", self.build_os_update),
+                ("Push OS Update", self.push_os_update),
+            )),
+        )
+
+        for label, entries in groups:
+            row = tk.Frame(controls, bg="#202938")
+            row.pack(fill="x", padx=6, pady=4)
+
+            tk.Label(
+                row,
+                text=label,
+                width=16,
+                anchor="w",
+                bg="#202938",
+                fg="#8ebcff",
+                font=("Arial", 10, "bold")
+            ).pack(side="left", padx=(4, 8))
+
+            for title, command in entries:
+                ttk.Button(
+                    row,
+                    text=title,
+                    command=command
+                ).pack(side="left", padx=3)
+
         toolbar = tk.Frame(self.window, bg="#202938", highlightthickness=1,
                            highlightbackground="#303c50")
         toolbar.pack(fill="x", padx=12, pady=10)
@@ -1997,9 +2043,7 @@ class StudioWindow:
         self._run_command(
             f"PROJECT BUILD CHECK: {self.current_project.name}",
             [
-                sys.executable,
-                "-m",
-                "compileall",
+                *module_command("compileall"),
                 "-q",
                 str(self.project_root),
             ],
@@ -2056,10 +2100,9 @@ class StudioWindow:
         self._run_command(
             "VDL AUTOMATED TESTS",
             [
-                sys.executable,
-                "-m",
-                "unittest",
+                *module_command("unittest"),
                 "discover",
+                "-s", "tests",
                 "-v",
             ],
             cwd=self.app_root,

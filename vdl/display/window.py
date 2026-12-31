@@ -16,6 +16,10 @@ from vdl.studio.window import StudioWindow
 class DeviceWindow:
     def __init__(self, root, lifecycle_manager, device, runtime, profile_manager):
         self.root = root
+
+        from vdl.display.tk_compat import install_dialog_compatibility
+        install_dialog_compatibility(self.root)
+
         self.manager = lifecycle_manager
         self.device = device
         self.runtime = runtime
@@ -1710,25 +1714,41 @@ class DeviceWindow:
                 font=("Arial", max(6, int(7 * scale)), "bold"),
             )
 
+        header_y = screen_top + 42
+        header_width = 60
+
+        title, title_font = self._fit_home_title(
+            "Files", header_width * scale, scale,
+            maximum=18, minimum=14, bold=True
+        )
+
         canvas.create_text(
-            *box(x0 + pad, screen_top + 25, 0, 0)[:2],
-            text="Files",
+            *box(x0 + pad, header_y, 0, 0)[:2],
+            text=title,
             anchor="w",
             fill="#263653",
-            font=("Arial", max(13, int(18 * scale)), "bold"),
+            font=title_font,
         )
 
         path_label = self.files_current_path or "/"
-        max_path = max(18, int(width / 8))
-        if len(path_label) > max_path:
-            path_label = "..." + path_label[-(max_path - 3):]
+
+        path_width = max(
+            1, width - header_width - 2 * pad
+        ) * scale
+
+        path_label, path_font = self._fit_home_title(
+            path_label, path_width, scale,
+            maximum=12, minimum=9, bold=False
+        )
 
         canvas.create_text(
-            *box(x0 + pad, screen_top + 45, 0, 0)[:2],
+            *box(x0 + pad + header_width, header_y, 0, 0)[:2],
             text=path_label,
+            width=path_width,
+            justify="left",
             anchor="w",
             fill="#65738a",
-            font=("Arial", max(6, int(8 * scale))),
+            font=path_font,
         )
 
         # Navigation and creation row.
