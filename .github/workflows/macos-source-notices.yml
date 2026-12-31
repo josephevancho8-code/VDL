@@ -1,0 +1,95 @@
+name: VDL macOS Source and License Materials
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - v2-development
+    paths:
+      - '.github/workflows/macos-source-notices.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Download upstream sources
+        run: |
+          mkdir -p upstream notices
+          cd upstream
+
+          curl -fL --retry 3 -O \
+            https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz
+
+          curl -fL --retry 3 -O \
+            https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz
+
+          curl -fL --retry 3 -O \
+            https://download.qt.io/official_releases/qtwebengine/6.140/6.140.0/src/qtwebengine-everywhere-src-6.140.0.tar.xz
+
+          echo "cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f  qt-everywhere-src-6.12.1.tar.xz" | sha256sum -c -
+
+          echo "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300  pyside-setup-everywhere-src-6.12.1.tar.xz" | sha256sum -c -
+
+          sha256sum *.tar.xz > ../notices/source-checksums.txt
+
+      - name: Collect upstream license notices
+        run: |
+          python3 - <<'PY'
+          import tarfile
+          import shutil
+          from pathlib import Path, PurePosixPath
+
+          for archive in Path("upstream").glob("*.tar.xz"):
+              count = 0
+
+              with tarfile.open(archive, "r|xz") as source:
+                  for entry in source:
+                      path = PurePosixPath(entry.name)
+
+                      if (
+                          not entry.isfile()
+                          or path.is_absolute()
+                          or ".." in path.parts
+                      ):
+                          continue
+
+                      name = path.name.lower()
+
+                      if not (
+                          name.startswith((
+                              "license", "licence", "copying",
+                              "copyright", "notice", "credits"
+                          ))
+                          or name.endswith(".license")
+                          or name == "qt_attribution.json"
+                          or name == "readme.chromium"
+                          or "LICENSES" in path.parts
+                      ):
+                          continue
+
+                      destination = Path("notices") / archive.name / path
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+
+                      with source.extractfile(entry) as data:
+                          with destination.open("wb") as output:
+                              shutil.copyfileobj(data, output)
+
+                      count += 1
+
+              print(archive.name, "notice files:", count)
+          PY
+
+          du -sh notices
+
+      - name: Upload review materials
+        uses: actions/upload-artifact@v4
+        with:
+          name: VDL-macOS-source-notices
+          path: notices/
+          retention-days: 3
+          if-no-files-found: error
