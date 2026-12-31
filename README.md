@@ -23,6 +23,26 @@ See the [full release notes and distribution assets](https://github.com/josephev
 
 > The default branch provides this project overview. For the released V2.0.0 code, use the [2.0.0 tag](https://github.com/josephevancho8-code/VDL/tree/2.0.0), rather than the older V1 code on the default branch or a moving development branch.
 
+## VDL 2.0.0 in action
+
+| Phone simulator | Television layout |
+| --- | --- |
+| ![VDL phone simulator running a custom guest OS](assets/vdl-2.0.0-ubuntu-phone-simulator.webp) | ![VDL television layout running a custom guest OS](assets/vdl-2.0.0-ubuntu-television.webp) |
+| Simulated phone with a configurable virtual device. | The same guest OS displayed on a television form factor. |
+
+| VDL Studio | Controlled terminal |
+| --- | --- |
+| ![VDL Studio editing a virtual OS UI definition](assets/vdl-2.0.0-ubuntu-studio.webp) | ![VDL controlled terminal showing available commands](assets/vdl-2.0.0-ubuntu-terminal.webp) |
+| Source editing, device preview, project transfer and OS update tools. | Built-in development commands and toolchain discovery. |
+
+**Virtual OS Manager** — manage separately installed virtual operating systems, import/export packages and select an OS.
+
+![VDL Virtual OS Manager showing independent OS installations](assets/vdl-2.0.0-ubuntu-os-manager.webp)
+
+*Captured on Ubuntu Linux — VDL 2.0.0. The Sandbox OS shown is a separately installed example guest, not the VDL application version.*
+
+
+
 ## What you can build
 
 - Original virtual operating systems, custom home screens and application interfaces.
