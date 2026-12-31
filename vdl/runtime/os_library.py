@@ -348,3 +348,63 @@ class VirtualOSLibrary:
         system.os_directory.parent.rename(destination)
 
         return self.get_system(installation_id)
+
+    def source_workspace(self, installation_id, workspace_root):
+        """Create or reopen an independent editable OS project."""
+
+        from vdl.runtime.transfer import export_project
+
+        system = self.get_system(installation_id)
+        workspace = Path(workspace_root).absolute()
+
+        if installation_id == DEFAULT_OS_ID:
+            destination = workspace / "os"
+        else:
+            destination = (
+                workspace / "os-projects" / installation_id
+            )
+
+        if (
+            workspace.is_symlink()
+            or destination.parent.is_symlink()
+            or destination.is_symlink()
+        ):
+            raise ValueError("Invalid OS source workspace path.")
+
+        if destination.exists():
+            project = ProjectManager().open_project(destination)
+
+            if project.project_type not in ("os", "virtual_os"):
+                raise ValueError(
+                    "The existing workspace is not an OS project."
+                )
+
+            return destination
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+
+        with tempfile.TemporaryDirectory(
+            prefix=".source-", dir=destination.parent
+        ) as temporary:
+
+            staging = Path(temporary)
+
+            package = export_project(
+                system.os_directory,
+                staging / "source.vdlproject"
+            )
+
+            editable = import_project(
+                package, staging / "editable"
+            )
+
+            self._validate_os(editable)
+
+            if destination.exists() or destination.is_symlink():
+                raise FileExistsError(
+                    "The source workspace already exists."
+                )
+
+            editable.rename(destination)
+
+        return destination

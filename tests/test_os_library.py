@@ -278,3 +278,118 @@ class VirtualOSLibraryTests(unittest.TestCase):
                 system.installation_id,
                 loaded_id="default"
             )
+
+    def test_source_workspace_preserves_edits(self):
+        system = self.library.import_system(self._package())
+
+        workspace = self.root / "workspace"
+
+        source = self.library.source_workspace(
+            system.installation_id, workspace
+        )
+
+        installed_main = system.os_directory / "main.py"
+        original = installed_main.read_text()
+
+        (source / "main.py").write_text(
+            "# Developer changes"
+        )
+
+        reopened = self.library.source_workspace(
+            system.installation_id, workspace
+        )
+
+        self.assertEqual(reopened, source)
+
+        self.assertEqual(
+            (reopened / "main.py").read_text(),
+            "# Developer changes"
+        )
+
+        self.assertEqual(
+            installed_main.read_text(), original
+        )
+
+    def test_default_source_workspace_preserved(self):
+        import shutil
+
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+
+        default_source = workspace / "os"
+
+        shutil.copytree(
+            self.source, default_source
+        )
+
+        (default_source / "main.py").write_text(
+            "# Existing default OS development"
+        )
+
+        source = self.library.source_workspace(
+            "default", workspace
+        )
+
+        self.assertEqual(source, default_source)
+
+        self.assertEqual(
+            (source / "main.py").read_text(),
+            "# Existing default OS development"
+        )
+
+    def test_independent_source_workspaces(self):
+        package = self._package()
+
+        first = self.library.import_system(package)
+        second = self.library.import_system(package)
+
+        workspace = self.root / "workspace"
+
+        first_source = self.library.source_workspace(
+            first.installation_id, workspace
+        )
+
+        second_source = self.library.source_workspace(
+            second.installation_id, workspace
+        )
+
+        self.assertNotEqual(first_source, second_source)
+
+        (first_source / "main.py").write_text(
+            "# First project changes"
+        )
+
+        self.assertNotEqual(
+            (second_source / "main.py").read_text(),
+            "# First project changes"
+        )
+
+    def test_unrelated_source_project_is_not_overwritten(self):
+        import shutil
+
+        system = self.library.import_system(self._package())
+
+        workspace = self.root / "workspace"
+        target = (
+            workspace / "os-projects" / system.installation_id
+        )
+
+        target.parent.mkdir(parents=True)
+
+        shutil.copytree(self.source, target)
+
+        config = dict(self.project)
+        config["project_type"] = "application"
+
+        config_path = target / "vdl-project.json"
+        config_path.write_text(json.dumps(config))
+
+        with self.assertRaises(ValueError):
+            self.library.source_workspace(
+                system.installation_id, workspace
+            )
+
+        self.assertEqual(
+            json.loads(config_path.read_text()),
+            config
+        )

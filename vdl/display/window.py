@@ -336,16 +336,48 @@ class DeviceWindow:
             return
 
         self.os_manager_window = OSManagerWindow(
-            self.root, self.runtime
+            self.root, self.runtime,
+            open_source=self._open_os_source
         )
 
-    def _open_studio(self):
-        StudioWindow(
-            self.root,
-            self.manager,
-            self.device,
-            device_window=self,
+    def _open_os_source(self, installation_id):
+        from vdl.paths import WORKSPACE_ROOT
+
+        source = self.runtime.os_library.source_workspace(
+            installation_id, WORKSPACE_ROOT
         )
+
+        self._open_studio(initial_project=source)
+
+    def _open_studio(self, initial_project=None):
+        from vdl.paths import WORKSPACE_ROOT
+
+        try:
+            if (
+                initial_project is None
+                and hasattr(self.runtime, "os_library")
+            ):
+                initial_project = (
+                    self.runtime.os_library.source_workspace(
+                        self.runtime.os_installation_id,
+                        WORKSPACE_ROOT
+                    )
+                )
+
+            StudioWindow(
+                self.root,
+                self.manager,
+                self.device,
+                device_window=self,
+                initial_project=initial_project
+            )
+
+        except Exception as error:
+            messagebox.showerror(
+                "Open Studio failed",
+                str(error),
+                parent=self.root
+            )
 
     def _add_button(self, parent, label, command, color):
         button = tk.Button(
@@ -892,6 +924,39 @@ class DeviceWindow:
 
         return icon_x, icon_y
 
+    def _fit_home_title(
+        self, title, width, scale,
+        maximum=31, minimum=17, bold=True
+    ):
+        from tkinter import font as tkfont
+        from vdl.display.text_layout import fit_single_line
+
+        maximum_size = max(1, int(maximum * scale))
+        minimum_size = max(1, int(minimum * scale))
+
+        measuring_font = tkfont.Font(
+            root=self.root,
+            family="Arial",
+            size=-maximum_size,
+            weight="bold" if bold else "normal"
+        )
+
+        def measure(value, size):
+            measuring_font.configure(size=-size)
+            return measuring_font.measure(value)
+
+        fitted, size = fit_single_line(
+            title, width * 0.90,
+            maximum_size, minimum_size, measure
+        )
+
+        style = (
+            ("Arial", -size, "bold")
+            if bold else ("Arial", -size)
+        )
+
+        return fitted, style
+
     def _draw_home_screen(self, canvas, box, scale, screen_height):
         """Draw the guest operating system home screen and its apps."""
         self._draw_status_bar(canvas, box, scale)
@@ -901,11 +966,25 @@ class DeviceWindow:
 
         center_y = 48 + screen_height * 0.32
 
+        layout = self.form_factor_layout
+
+        title_width = (
+            layout.frame_width
+            - layout.screen_inset_x * 2
+            - 32
+        ) * scale
+
+        title, title_font = self._fit_home_title(
+            title, title_width, scale
+        )
+
         canvas.create_text(
             *box(180, center_y, 0, 0)[:2],
             text=title,
+            width=title_width,
+            justify="center",
             fill="#263653",
-            font=("Arial", max(15, int(23 * scale)), "bold"),
+            font=title_font,
         )
 
         canvas.create_text(
@@ -994,12 +1073,23 @@ class DeviceWindow:
         foreground = "#ffffff" if dark else "#263653"
         secondary = "#c3ccda" if dark else "#65738a"
 
+        heading_width = max(
+            40, screen_width - 168
+        ) * scale
+
+        heading, heading_font = self._fit_home_title(
+            heading, heading_width, scale,
+            maximum=25, minimum=15, bold=True
+        )
+
         canvas.create_text(
-            *box(screen_left + 24, screen_top + 22, 0, 0)[:2],
+            *box(screen_left + 24, screen_top + 18, 0, 0)[:2],
             text=heading,
+            width=heading_width,
+            justify="left",
             anchor="nw",
             fill=foreground,
-            font=("Arial", max(12, int(19 * scale)), "bold"),
+            font=heading_font,
         )
 
         canvas.create_text(
@@ -1010,12 +1100,21 @@ class DeviceWindow:
             font=("Arial", max(7, int(10 * scale))),
         )
 
+        title_width = (screen_width - 48) * scale
+
+        title, title_font = self._fit_home_title(
+            title, title_width, scale,
+            maximum=15, minimum=10, bold=False
+        )
+
         canvas.create_text(
-            *box(screen_left + 24, screen_top + 55, 0, 0)[:2],
+            *box(screen_left + 24, screen_top + 62, 0, 0)[:2],
             text=title,
+            width=title_width,
+            justify="left",
             anchor="nw",
             fill=secondary,
-            font=("Arial", max(8, int(11 * scale))),
+            font=title_font,
         )
 
         available_width = screen_width - 48

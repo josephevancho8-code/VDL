@@ -6,14 +6,15 @@ from tkinter import ttk, filedialog, messagebox
 
 class OSManagerWindow:
 
-    def __init__(self, parent, runtime):
+    def __init__(self, parent, runtime, open_source):
         self.runtime = runtime
+        self.open_source_callback = open_source
         self.library = runtime.os_library
 
         self.window = tk.Toplevel(parent)
         self.window.title("VDL Virtual OS Manager")
-        self.window.geometry("780x450")
-        self.window.minsize(620, 360)
+        self.window.geometry("780x480")
+        self.window.minsize(620, 400)
 
         content = ttk.Frame(self.window, padding=16)
         content.pack(fill="both", expand=True)
@@ -42,14 +43,21 @@ class OSManagerWindow:
             command=self.refresh
         ).pack(anchor="w", pady=(0, 8))
 
+        self.source_button = ttk.Button(
+            content,
+            text="Open Source in Studio",
+            command=self.open_source
+        )
+        self.source_button.pack(anchor="e", pady=(0, 8))
+
         listing = ttk.Frame(content)
-        listing.pack(fill="both", expand=True)
 
         self.tree = ttk.Treeview(
             listing,
             columns=("name", "version", "type", "status"),
             show="headings",
-            selectmode="browse"
+            selectmode="browse",
+            height=6
         )
 
         for column, label, width in (
@@ -80,55 +88,66 @@ class OSManagerWindow:
 
         self.warning = tk.StringVar()
 
-        ttk.Label(
+        warning_label = ttk.Label(
             content,
             textvariable=self.warning,
             wraplength=590,
             foreground="#b45309"
-        ).pack(anchor="w", pady=8)
+        )
 
         controls = ttk.Frame(content)
-        controls.pack(fill="x", pady=(8, 0))
+        controls.pack(
+            side="bottom", fill="x", pady=(8, 0)
+        )
+
+        for column in range(3):
+            controls.columnconfigure(column, weight=1)
+
+        warning_label.pack(
+            side="bottom", fill="x", pady=4
+        )
 
         self.import_button = ttk.Button(
             controls,
             text="Import OS...",
             command=self.import_system
         )
-        self.import_button.pack(side="left", padx=(0, 6))
+        self.import_button.grid(row=0, column=0, sticky="ew", padx=4, pady=3)
 
         self.export_button = ttk.Button(
             controls,
             text="Export OS...",
             command=self.export_system
         )
-        self.export_button.pack(side="left", padx=6)
+        self.export_button.grid(row=0, column=1, sticky="ew", padx=4, pady=3)
 
         self.select_button = ttk.Button(
             controls,
             text="Use Selected OS",
             command=self.select_system
         )
-        self.select_button.pack(side="left", padx=6)
+        self.select_button.grid(row=0, column=2, sticky="ew", padx=4, pady=3)
 
         self.archive_button = ttk.Button(
             controls,
             text="Archive Selected",
             command=self.archive_or_restore
         )
-        self.archive_button.pack(side="left", padx=6)
+        self.archive_button.grid(row=1, column=0, sticky="ew", padx=4, pady=3)
 
         ttk.Button(
             controls,
             text="Refresh",
             command=self.refresh
-        ).pack(side="left", padx=6)
+        ).grid(row=1, column=1, sticky="ew", padx=4, pady=3)
 
         ttk.Button(
             controls,
             text="Close",
             command=self.window.destroy
-        ).pack(side="right")
+        ).grid(row=1, column=2, sticky="ew", padx=4, pady=3)
+
+        listing.pack(fill="both", expand=True)
 
         self.refresh()
 
@@ -156,6 +175,7 @@ class OSManagerWindow:
         self.import_button.configure(state=state)
         self.export_button.configure(state=state)
         self.select_button.configure(state=state)
+        self.source_button.configure(state=state)
 
         self.archive_button.configure(
             text="Restore Selected" if archived
@@ -379,6 +399,22 @@ class OSManagerWindow:
         except Exception as error:
             messagebox.showerror(
                 f"{action} failed",
+                str(error),
+                parent=self.window
+            )
+
+    def open_source(self):
+        selection = self.tree.selection()
+
+        if not selection:
+            return
+
+        try:
+            self.open_source_callback(selection[0])
+
+        except Exception as error:
+            messagebox.showerror(
+                "Cannot open OS source",
                 str(error),
                 parent=self.window
             )

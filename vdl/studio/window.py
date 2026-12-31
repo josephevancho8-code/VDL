@@ -19,7 +19,10 @@ from vdl.paths import APP_ROOT, WORKSPACE_ROOT
 
 
 class StudioWindow:
-    def __init__(self, root, lifecycle_manager, device, device_window=None):
+    def __init__(
+        self, root, lifecycle_manager, device,
+        device_window=None, initial_project=None
+    ):
         self.root = root
         self.manager = lifecycle_manager
         self.device = device
@@ -38,7 +41,10 @@ class StudioWindow:
         except RecentProjectsError as error:
             # A damaged registry must not prevent Studio from opening.
             self.recent_projects_error = str(error)
-        self.current_project = self.project_manager.open_project(self.os_root)
+        self.current_project = self.project_manager.open_project(
+            initial_project if initial_project is not None
+            else self.os_root
+        )
         self.project_root = self.current_project.root
 
         self.current_file = None
