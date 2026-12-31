@@ -1,166 +1,196 @@
 # VDL — Virtual Device Lab
 
-VDL (Virtual Device Lab) is a virtual operating-system and device development environment created by Dovely Solutions.
+## Version 2.0.0 Release Candidate 1
 
-It provides a workspace for creating, running, and testing virtual operating systems and applications across different device form factors.
+Developed by Dovely Solutions.
 
-VDL aims to make virtual device development accessible without requiring expensive hardware.
+VDL is a virtual device simulation and software development platform designed
+to give creators an affordable environment in which to build, test, share
+and experiment with virtual operating systems and applications.
 
-## Features
+Our long-term vision is a portable computing platform for game developers,
+students, independent creators and hobbyists.
 
-### VDL Studio
+## What's new in V2
 
-- Project creation and management.
-- Source file explorer and code editor.
-- Build and package management.
-- Test execution and diagnostics.
-- Integrated controlled terminal.
-- Virtual device preview workspace.
+- Portable runtime capability contract
+- Cross-platform dependency management
+- Offline dependency repository
+- Portable project import and export
+- Independent virtual operating system installations
+- Virtual OS library and OS Manager
+- Virtual OS update packages
+- Update compatibility validation
+- Installation recovery and rollback
+- Integrated graphical web browser
+- Music playback and volume controls
+- Virtual network settings
+- Simulator-level hardware controls
+- Device-specific layouts and navigation
+- Improved Studio development workflow
+- Native macOS Apple Silicon support
+- Native Linux GTK and WebKit integration
 
-### Virtual Devices
+## Supported virtual devices
 
-VDL V1 supports six device profiles:
-
-- Phone
+- Smartphone
 - Tablet
 - Laptop
 - Workstation
 - Television
-- Console
+- Game console
 
-Each device profile can define screen dimensions, memory, CPU cores, and storage capacity.
+VDL separates simulated hardware controls from the guest operating system.
+Users can change device configurations without relying on an imported OS
+to provide its own hardware settings.
 
-### Virtual Operating System
+## VDL Studio
 
-The included demo OS provides built-in applications and a starting point for developing virtual operating systems.
+VDL Studio provides an integrated development environment with:
 
-The initial demo includes:
+- Source code editor
+- Project management
+- Recent projects
+- Source Explorer
+- Controlled development terminal
+- Build and test commands
+- Diagnostics
+- Build artifact management
+- Application packaging
+- OS update creation and delivery
+- Portable project transfer
+- Runtime compatibility checks
+- Dependency management
 
-- Settings
-- Files
-- Browser
-- Music
+Python, C, C++, Dart and Flutter development workflows are supported through
+project templates and available toolchains. Additional toolchains may require
+installation on the host.
 
-### Development Toolchains
+## Portable project architecture
 
-VDL Studio can detect and use supported development tools installed on the host computer.
+VDL aims to make projects transferable between supported host platforms.
 
-Supported toolchains include:
+Applications and guest operating systems use VDL runtime capabilities rather
+than assuming that every computer has identical native dependencies.
 
-- Python
-- C
-- C++
-- Dart
-- Flutter
+Package formats include:
 
-Toolchains and SDKs must be installed separately.
+| Format | Purpose |
+|---|---|
+| .vdlapp | Virtual application package |
+| .vdlproject | Portable development project |
+| .vdlupdate | Virtual operating system update |
 
-### Controlled Terminal
+A compatible project can be checked against the runtime contract before use.
 
-VDL includes an integrated terminal with an approved command interface.
+## Virtual operating systems
 
-Terminal navigation and file operations are restricted to the VDL repository. Approved development tools can be launched through the integrated execution system.
+VDL includes its original demonstration operating system.
 
-Approved host tools execute with the operating-system permissions of the user running VDL. The controlled terminal is not a complete operating-system security sandbox.
+The OS Manager allows users to manage independently installed operating
+systems, import compatible projects, export systems and select their active OS.
 
-## Requirements
+Operating system source code is separated from installed OS data.
 
-- Linux desktop environment
-- Python 3.12 or newer
-- Tkinter
-- Git
+Developers can create an update in Studio, deliver it to a virtual device
+and install the update from the guest OS rather than automatically
+replacing the running system whenever source code changes.
 
-Optional development tools:
+## Media and networking
 
-- GCC / G++
-- Dart SDK
-- Flutter SDK
+The virtual browser connects to real websites through the host network,
+subject to VDL's simulated network controls.
 
-## Installation
+The Music app supports playback of compatible user-provided audio files.
 
-Clone the repository:
+Linux uses GTK, WebKitGTK and GStreamer. macOS uses Qt WebEngine and
+native Apple audio technology.
 
-    git clone YOUR_VDL_REPOSITORY_URL
-    cd VDL
+## Installing VDL
 
-Create a Python virtual environment:
+Download the appropriate package from the GitHub Releases page.
 
-    python3 -m venv .venv
+### Linux — Debian and Ubuntu
 
-Install Tkinter if necessary. On Ubuntu:
+Install the provided Debian package:
 
-    sudo apt install python3-tk
+    sudo apt install ./VDL-2.0.0-rc1-linux-all.deb
 
-Launch VDL:
+Launch VDL from your application menu or run:
 
-    ./launch-vdl.sh
+    vdl
 
-## Running Tests
+Tested on Ubuntu 24.04 on an x86-64 computer.
 
-Run the automated test suite:
+The native Linux implementation supports video fullscreen and rotation
+across all six simulated device types.
 
-    .venv/bin/python -m unittest discover -s tests -v
+Additional Linux distributions will be validated in future releases.
 
-## Example Projects
+### macOS — Apple Silicon
 
-The workspace contains example projects demonstrating different development environments and languages.
+Open:
 
-- workspace/os — Demo virtual operating system.
-- workspace/bus — Python application example.
-- workspace/plane — Flutter/Dart project example.
-- workspace/ship — Dart application example.
-- workspace/valet — C++ project example.
+    VDL-2.0.0-macOS-arm64.dmg
 
-## Project Structure
+Drag VDL into Applications.
 
-    VDL/
-    ├── assets/
-    ├── tests/
-    ├── vdl/
-    │   ├── core/
-    │   ├── devices/
-    │   ├── display/
-    │   ├── monitor/
-    │   ├── runtime/
-    │   ├── storage/
-    │   └── studio/
-    ├── workspace/
-    │   ├── os/
-    │   ├── bus/
-    │   ├── plane/
-    │   ├── ship/
-    │   └── valet/
-    ├── launch-vdl.sh
-    └── README.md
+The initial macOS release candidate targets Apple Silicon. Intel Mac
+compatibility has not yet been tested.
 
-## Development Status
+The Mac installer is locally ad-hoc signed and is not yet notarized by Apple.
+Some downloaded builds may be blocked by macOS security checks.
 
-VDL V1 is an early public development release.
+### Windows
 
-It provides a working foundation for virtual device simulation, operating-system development, and application testing.
+Windows support is planned for V2.5.
 
-Future versions may expand operating-system compatibility, device simulation, development workflows, and platform integrations.
+## Current limitations
 
-## Ownership and Licensing
+VDL is still under active development.
 
-VDL Studio, the VDL Simulator, and the underlying VDL platform are products of Dovely Solutions.
+- Mobile video fullscreen, orientation changes and browser resizing need
+  additional refinement on macOS.
+- Changing device layout may require reloading a webpage on macOS.
+- Cross-distribution Linux packaging is planned but not yet validated.
+- Studio's device preview is not yet a complete live interactive mirror.
+- Arbitrary third-party operating systems cannot automatically be converted
+  into VDL-compatible systems.
+- VDL is a simulation runtime, not a general-purpose virtual machine.
+- The controlled terminal is not a hardened security sandbox for untrusted code.
 
-VDL is distributed under a custom license. The VDL platform may not be resold as a standalone product without permission from Dovely Solutions.
+Only import projects and packages from trusted sources.
 
-Applications, virtual operating systems, projects, and other original creations made by users with VDL remain the sole property of their respective creators.
+## Development and testing
 
-Dovely Solutions does not claim ownership of original user-created content merely because it was developed using VDL.
+From a compatible development environment:
 
-Users are responsible for respecting the licenses and rights of third-party libraries, assets, SDKs, and other components incorporated into their creations.
+    python3 -m unittest discover -s tests -q
 
-The complete licensing terms are provided in the repository's LICENSE file.
+The development milestone reached 254 passing regression tests.
 
-VDL may be downloaded, used, and shared in unmodified form free of charge under that license. VDL itself may not be resold or redistributed as a paid product without written permission from Dovely Solutions.
+See CHANGELOG.md for the release history and ROADMAP.md for planned
+development through V3.
 
-Creators retain ownership of their original applications, virtual operating systems, projects, and assets made using VDL. They may independently distribute or sell those creations, subject to applicable third-party licenses.
+## License and ownership
 
-## Future Distribution
+See LICENSE for the terms governing VDL.
 
-Dovely Solutions intends to provide packaged VDL application downloads so users can install and launch VDL Studio and the Simulator without manually configuring a development environment or using terminal commands.
+Third-party components retain their respective licenses.
 
-The GitHub source release provides the initial developer distribution.
+VDL is intended to provide creators with an accessible development platform.
+Content that users create remains subject to their own rights and licenses.
+
+## Contributing and feedback
+
+Please report reproducible issues through GitHub Issues.
+
+Include your operating system, VDL version, device type and relevant logs.
+
+VDL welcomes practical feedback from developers, creators, students
+and people interested in virtual device development.
+
+---
+
+VDL is being developed to give creators an opportunity to build,
+experiment, learn and share without requiring expensive development setups.
