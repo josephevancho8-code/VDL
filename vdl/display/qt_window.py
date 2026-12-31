@@ -93,6 +93,7 @@ class QtSimulator(QMainWindow):
             ("Stop", "stop"),
             ("Open Studio", "studio"),
             ("OS Manager", "os_manager"),
+            ("Backup", "backup_manager"),
         ):
             self.add_button(toolbar, title, action)
 

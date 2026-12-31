@@ -353,6 +353,19 @@ class DeviceWindow:
 
         self._open_studio(initial_project=source)
 
+    def _open_backup_manager(self):
+        from vdl.display.backup_window import BackupWindow
+
+        existing = getattr(self, "backup_window", None)
+
+        if existing is not None and existing.window.winfo_exists():
+            existing.window.lift()
+            return
+
+        self.backup_window = BackupWindow(
+            self.root, self.device
+        )
+
     def _open_studio(self, initial_project=None):
         from vdl.paths import WORKSPACE_ROOT
 
@@ -3994,6 +4007,13 @@ class DeviceWindow:
         hardware.add_command(
             label="Restore Saved Profile",
             command=self._reset_settings
+        )
+
+        platform = create_menu("VDL")
+
+        platform.add_command(
+            label="Backup & Recovery",
+            command=self._open_backup_manager
         )
 
     def _select_device_type(self, kind):

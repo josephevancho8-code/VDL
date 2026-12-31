@@ -34,6 +34,7 @@ def run_controller(connection):
             "studio": controller._open_studio,
             "home": runtime.go_home,
             "os_manager": controller._open_os_manager,
+            "backup_manager": controller._open_backup_manager,
             "rotate": controller._rotate_device,
             "fullscreen_rotation": controller._set_fullscreen_rotation,
             "device_type": controller._select_device_type,
