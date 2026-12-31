@@ -1,7 +1,9 @@
-"""Lightweight Linux host and virtual-device resource monitoring."""
+"""Cross-platform host and virtual-device resource monitoring."""
 
 from dataclasses import dataclass
 from pathlib import Path
+
+from vdl.host import HostInterface
 
 
 @dataclass(frozen=True)
@@ -16,9 +18,58 @@ class SystemSnapshot:
 class SystemMonitor:
     """Reads host resource information from Linux procfs."""
 
-    def __init__(self, proc_root="/proc"):
-        self.proc_root = Path(proc_root)
+    def __init__(self, proc_root=None):
+        self.proc_root = Path(
+            "/proc" if proc_root is None else proc_root
+        )
+
         self._previous_cpu = None
+
+        self._portable_backend = (
+            proc_root is None
+            and HostInterface.platform() != "linux"
+        )
+
+        self._portable_sampled = False
+
+    def _sample_portable(self):
+        try:
+            import psutil
+        except ImportError as error:
+            raise RuntimeError(
+                "Optional portable resource monitor is unavailable."
+            ) from error
+
+        cpu = float(psutil.cpu_percent(interval=None))
+        memory = psutil.virtual_memory()
+
+        cpu = max(0.0, min(100.0, cpu))
+
+        if not self._portable_sampled:
+            cpu = None
+
+        self._portable_sampled = True
+
+        total = max(0, int(memory.total))
+        available = max(
+            0, min(total, int(memory.available))
+        )
+
+        used = total - available
+        mb = 1024 * 1024
+
+        percent = (
+            round(used / total * 100.0, 1)
+            if total else 0.0
+        )
+
+        return SystemSnapshot(
+            cpu_percent=cpu,
+            memory_total_mb=total // mb,
+            memory_used_mb=used // mb,
+            memory_available_mb=available // mb,
+            memory_percent=percent,
+        )
 
     def _read_cpu_counters(self):
         stat_path = self.proc_root / "stat"
@@ -76,6 +127,9 @@ class SystemMonitor:
         CPU usage is None on the first sample because a delta is
         required to calculate a meaningful percentage.
         """
+        if self._portable_backend:
+            return self._sample_portable()
+
         current_cpu = self._read_cpu_counters()
         cpu_percent = None
 
